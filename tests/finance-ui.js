@@ -159,6 +159,61 @@ async function runFinanceUiTests({ assert, equal, near }) {
   equal(getStateForExport().finance.dbBenefits[0].replacesFlowId, '', 'Deleting old income clears DB flow reference');
   closeFinanceSettings();
   await runAllocationUiTests({ assert, equal, near });
+  await runContributionUiTests({ assert, equal, near });
+}
+async function runContributionUiTests({ assert, equal, near }) {
+  const s = NWCore.emptyState();
+  s.projectionStartDate = '2030-01-01';
+  s.fx = { base: 'USD', quote: 'KRW', rate: 2000, date: NWCore.today(), fetchedAt: new Date().toISOString(), source: 'manual' };
+  Object.assign(s.inputs, { currentAge: '40', retireAge: '70', inflation: '0', returnVolatility: '0' });
+  s.money.investAsset.USD = '10000';
+  s.accounts = [{ id: 1, type: 'cash', currency: 'USD', balance: '0', rate: '0', name: 'Synthetic cash pot' },
+    { id: 2, type: 'pension_kr', currency: 'USD', balance: '0', rate: '0', name: 'Synthetic pension', retireDrawAge: '60' }];
+  for (const c of ['USD', 'KRW']) {
+    s.finance.cash[c] = { ratePct: 0, interestTaxPct: 0, confirmed: true };
+    s.finance.cashReserves[c] = { emergencyAmount: 0, earmarkAmount: 0 };
+  }
+  applyWorkspaceState(s); setChartMode('single'); renderAll(); openFinanceSettings();
+  const change = (id, value) => {
+    const el = document.getElementById(id);
+    if (!el) throw Error('Missing contribution input: ' + id);
+    if (el.type === 'checkbox') el.checked = value; else el.value = String(value);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  addFinanceRecord('contributions');
+  equal(UI.financeTab, 'saving', 'Monthly contribution editor opens saving tab');
+  assert([...document.getElementById('finance-contributions-0-accountId').options].some(x => x.value === '2'), 'Monthly schedules can select retirement accounts');
+  change('finance-contributions-0-name', 'Synthetic phased cash saving');
+  change('finance-contributions-0-accountId', 1);
+  change('finance-contributions-0-amount', 100);
+  change('finance-contributions-0-status', 'confirmed');
+  change('finance-contributions-0-start', '2030-05-01');
+  change('finance-contributions-0-end', '2030-11-01');
+  change('finance-accounts-1-protectBalance', true);
+  const before = simulate()[0];
+  near(before.employeeContributions, 600, 'Actual editor settles six fixed monthly deposits');
+  near(before.netWorth, 10000, 'Actual editor saving transfers conserve wealth');
+  near(before.protectedCash, 600, 'Cash-pot protection excludes reserved saving from free funds');
+  flushStateSave();
+  change('finance-contributions-0-amount', 110);
+  near(simulate()[0].employeeContributions, 660, 'Monthly edits survive autosave state replacement');
+  closeFinanceSettings();
+  openYearDetail(2030);
+  assert(document.getElementById('yearInvestments').textContent.includes('Synthetic phased cash saving'), 'Year details show named monthly contribution breakdown');
+  closeYearDetail();
+  assert(financeTimelineItems().some(x => x.type === 'saving' && x.financeRef === getStateForExport().finance.contributions[0].id), 'Timeline retains monthly saving reference');
+  const backup = getStateForExport();
+  const cipher = await encryptData('synthetic-monthly-backup', await gzipCompressUtf8(JSON.stringify(backup)));
+  const restored = NWCore.validate(await backupCipherToState('synthetic-monthly-backup', cipher));
+  equal(restored.finance.contributions, backup.finance.contributions, 'Encrypted backups preserve monthly schedule');
+  equal(restored.finance.accounts[1].protectBalance, true, 'Encrypted backup preserves cash earmark');
+  W.state.finance.model.runs = 2;
+  await runMonteCarloUI();
+  assert(mcResult && mcResult.runs === 2, 'Worker accepts schema-four monthly saving');
+  removeAccount(1);
+  assert(!getStateForExport().finance.contributions[0].enabled && getStateForExport().finance.contributions[0].accountId === null, 'Deleting monthly destination safely disables schedule');
+  undoDelete();
+  equal(getStateForExport().finance.contributions[0].accountId, 1, 'Undo restores monthly destination link');
 }
 async function runAllocationUiTests({ assert, equal, near }) {
   const state = NWCore.emptyState();

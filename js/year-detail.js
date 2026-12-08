@@ -126,7 +126,7 @@ function openYearDetail(year) {
   const metrics = node('div', 'year-detail-metrics');
   for (const [key, label, value] of [
     ['income', L('Cash income', '현금 수입'), row.income], ['expense', L('Spending needs', '필요 지출'), row.expense],
-    ['investment', L('Personal investment deposits', '본인 투자 납입'), row.autoInvested + row.employeeContributions],
+    ['investment', L('Personal saving / investment deposits', '본인 저축·투자 납입'), row.autoInvested + row.employeeContributions],
     ['netWorth', L('Ending net worth', '연말 총순자산'), row.netWorth],
   ]) {
     const card = node('button', 'year-detail-metric'); card.type = 'button'; card.dataset.metric = key;
@@ -236,6 +236,22 @@ function openYearDetail(year) {
     `${L('from', '시작')} ${rule.start || state.projectionStartDate}${rule.end ? ' → ' + rule.end : ''}`);
   if (row.skippedContributions > 1e-7) amountLine(investments, L('Planned deposits not funded', '자금이 부족해 실행하지 못한 납입'), row.skippedContributions);
   if (data.complete) {
+    const deposits = new Map();
+    for (const entry of data.entries.filter(x => x.kind === 'employee-contribution' && x.amount > 0)) {
+      const key = JSON.stringify([entry.accountId, entry.label]);
+      if (!deposits.has(key)) deposits.set(key, []);
+      deposits.get(key).push(entry);
+    }
+    for (const list of deposits.values()) {
+      const account = state.accounts.find(x => x.id === list[0].accountId);
+      const card = node('article', 'year-source-card');
+      card.appendChild(node('h4', '', list[0].label));
+      amountLine(card, L('Transferred principal', '이체한 원금'), list.reduce((sum, x) => sum + x.amount, 0));
+      if (account) text(card, `${L('Receiving account', '수령 계좌')}: ${account.name} · ${account.currency}`);
+      text(card, L('Not extra spending or income. Cash saving pots are earmarked assets, not completed car purchases or confirmed product subscriptions.',
+        '추가 지출·소득이 아닙니다. 현금 목적자금은 별도 보유자산이며 차량 구매나 금융상품 가입 완료를 의미하지 않습니다.'));
+      payments(card, list); investments.appendChild(card);
+    }
     payments(investments, data.autoEntries);
     for (const entry of data.assetMoves) amountLine(investments, `${entry.date} · ${entry.label}`, entry.amount);
   }
@@ -275,7 +291,10 @@ function openYearDetail(year) {
   for (const account of row.accSnapshot) {
     const input = state.accounts.find(x => x.id === account.id);
     amountLine(composition, input?.name || String(account.id), account.balance);
-    if (input) text(composition, `${L('Input annual return', '입력 연 수익률')}: ${input.rate}% · ` +
+    if (input && !state.finance.accounts[input.id].returnConfirmed) text(composition,
+      L('Return unknown: principal-only placeholder, not a forecast of this product’s return or tax benefits.',
+        '수익률 미확인: 원금만 임시 계산하며 상품 수익·세제 혜택 예측이 아닙니다.'), 'year-detail-warning');
+    else if (input) text(composition, `${L('Input annual return', '입력 연 수익률')}: ${input.rate}% · ` +
       L('Scenario-adjusted return is applied over holding time, not to all year-end deposits for a full year.',
         '시나리오와 실제 보유 기간에 따라 계산하며 연말 납입금 전체에 1년 수익을 붙이지 않습니다.'));
   }

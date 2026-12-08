@@ -53,6 +53,7 @@
     const accounts = s.accounts.filter(a => f.accounts[a.id].owner !== 'partner' || f.household.includePartner).map(a => {
       const cfg = f.accounts[a.id];
       const balance = usd(a.balance, a.currency);
+      if (!cfg.returnConfirmed) warn(`Return unknown; principal-only placeholder / 수익률 미확인·원금만 임시 계산: ${a.name || a.id}`);
       if (balance > EPS && !cfg.taxConfirmed) warn(`Account taxes unconfirmed / 계좌 세금 미확인: ${a.name || a.id}`);
       if (balance > EPS && cfg.model === 'brokerage' && (cfg.capitalGainsTaxPct == null || cfg.dividendTaxPct == null)) warn(`Brokerage effective tax input missing / 투자계좌 유효세율 미입력: ${a.name || a.id}`);
       if (balance > EPS && cfg.model === 'cash' && cfg.interestTaxPct == null) warn(`Account interest tax missing / 예금 이자세율 미입력: ${a.name || a.id}`);
@@ -64,12 +65,12 @@
       }
       return {
         ...a, cfg, balance, costBasis: cfg.costBasis == null ? balance : usd(cfg.costBasis, a.currency),
-        deferredCompensation: 0, model: cfg.model, annualReturn: pct(Number(a.rate)),
-        dividendYield: pct(cfg.dividendYieldPct), interestTaxRate: pct(cfg.interestTaxPct),
+        deferredCompensation: 0, model: cfg.model, annualReturn: cfg.returnConfirmed ? pct(Number(a.rate)) : 0,
+        dividendYield: cfg.returnConfirmed ? pct(cfg.dividendYieldPct) : 0, interestTaxRate: pct(cfg.interestTaxPct),
         dividendTaxRate: pct(cfg.dividendTaxPct), capitalGainsTaxRate: pct(cfg.capitalGainsTaxPct),
         effectiveTaxRate: pct(cfg.effectiveTaxPct ?? Number(a.withdrawTaxRate)),
         ordinaryTaxRate: 0, marketGroup: cfg.marketGroup || 'market',
-        volatility: pct(cfg.volatilityPct ?? Number(s.inputs.returnVolatility)),
+        volatility: cfg.returnConfirmed ? pct(cfg.volatilityPct ?? Number(s.inputs.returnVolatility)) : 0,
         annualSelf: usd(a.contribSelf, a.currency), annualEmployer: usd(a.contribEmployer, a.currency),
         periodWithdrawals: 0, periodTaxes: 0, yearSelfPaid: 0, yearIncomeBase: 0,
       };
@@ -144,6 +145,10 @@
         reserveTarget += target;
         protectedCash += Math.min(cash[c].balance, target);
         reserveShortfall += Math.max(0, target - cash[c].balance);
+      }
+      for (const a of accounts.filter(a => a.model === 'cash' && a.cfg.protectBalance)) {
+        protectedCash += afterTax(a);
+        reserveTarget += afterTax(a);
       }
       return {
         cash: cashTotal, accountTotal, accountAfterTax, available, locked, deposit, clearing,
@@ -609,6 +614,22 @@
         row.debtPayments += paid;
         log('debt-payment', loan.id, paid, { requested: desired });
       }
+      const scheduledPaid = new Map();
+      for (const rule of m.contributions) {
+        if (!rule.start || rule.amount == null || !allocationActive(rule, activeDate) ||
+            (!rule.continueAfterRetirement && activeDate >= retireDate)) continue;
+        const a = accounts.find(x => x.id === rule.accountId);
+        if (!a) continue;
+        const desired = usd(rule.amount, a.currency);
+        const paid = fund(desired, a.currency, rule.name, false, false);
+        a.balance += paid; a.costBasis += paid;
+        a.yearSelfPaid += paid;
+        scheduledPaid.set(a.id, (scheduledPaid.get(a.id) || 0) + paid);
+        row.employeeContributions += paid; row.transfers += paid; monthlySelf += paid;
+        log('employee-contribution', rule.name, paid, { accountId: a.id, currency: a.currency,
+          requested: desired, skipped: desired - paid, transfer: true, newIncome: false });
+        if (desired - paid > EPS) warn(`Monthly saving underfunded / 월 납입 자금 부족: ${rule.name}`);
+      }
       for (const a of accounts) {
         if (!employmentActive(a, activeDate)) continue;
         const cfg = a.cfg;
@@ -621,8 +642,8 @@
         a.balance += paid; a.costBasis += paid; row.employeeContributions += paid;
         monthlySelf += paid;
         a.yearSelfPaid += paid; a.yearIncomeBase += base;
-        log('employee-contribution', a.name, paid, { transfer: true });
-        if (cfg.employerPayMonth == null) employerDeposit(a, monthlyYearFraction, paid, base);
+        log('employee-contribution', a.name, paid, { accountId: a.id, currency: a.currency, transfer: true });
+        if (cfg.employerPayMonth == null) employerDeposit(a, monthlyYearFraction, paid + (scheduledPaid.get(a.id) || 0), base);
       }
       allocateSurplus();
       if (activeDate >= bridge.start && activeDate < bridge.end) {
@@ -661,14 +682,14 @@
         if (a.balance > EPS && (!a.cfg.taxConfirmed || (a.model === 'brokerage' &&
             (a.cfg.capitalGainsTaxPct == null || a.cfg.costBasis == null)))) warn(`Account assumptions provisional / 계좌 가정 잠정: ${a.name || a.id}`);
         let periodReturn = null;
-        if (random && a.model !== 'cash') {
+        if (random && a.model !== 'cash' && a.cfg.returnConfirmed) {
           if (!shocks.has(a.marketGroup)) shocks.set(a.marketGroup, normal(random));
           const expected = Math.max(-.999999, a.annualReturn + scenarioDelta -
             (a.model === 'brokerage' ? a.dividendYield : 0));
           periodReturn = Math.exp((Math.log1p(expected) - a.volatility ** 2 / 2) * segment.fraction +
             a.volatility * Math.sqrt(segment.fraction) * shocks.get(a.marketGroup)) - 1;
         }
-        const result = NWFinanceTax.grow({ ...a, annualReturn: a.annualReturn + (a.model === 'cash' ? 0 : scenarioDelta) },
+        const result = NWFinanceTax.grow({ ...a, annualReturn: a.annualReturn + (a.model === 'cash' || !a.cfg.returnConfirmed ? 0 : scenarioDelta) },
           segment.fraction, periodReturn);
         a.balance = result.balance; a.costBasis = result.costBasis;
         row.taxes += result.tax; row.investmentIncome += result.grossIncome;

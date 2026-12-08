@@ -66,7 +66,7 @@ function financeField(path, spec, container) {
       .filter(a => ['traditional', 'pension_kr', 'dc_kr', 'irp_kr'].includes(a.type)).map(a => [a.id, a.name || getAccTypeLabel(a.type)]);
     else if (key === 'replacesEventId') choices = events.filter(e => e.type === 'lumpsum-in').map(e => [e.id, e.name || String(e.id)]);
     else if (key === 'replacesFlowId') choices = f.flows.filter(x => x.frequency === 'once' && !['expense', 'gross_tc'].includes(x.kind)).map(x => [x.id, x.name || x.id]);
-    else if (key === 'accountId') choices = accounts.filter(a => a.type === 'taxable').map(a => [a.id, a.name || `Account ${a.id}`]);
+    else if (key === 'accountId') choices = accounts.filter(a => path[0] === 'contributions' || a.type === 'taxable').map(a => [a.id, a.name || `Account ${a.id}`]);
     else if (['scenarioId', 'endOnScenario'].includes(key)) choices = f.scenarios.map(x => [x.id, x.name || x.id]);
     else choices = f.flows.filter(x => key === 'payrollSourceId' ? ['salary', 'gross_tc'].includes(x.kind)
       : key === 'tcParentId' ? x.kind === 'gross_tc' : x.kind === 'expense').map(x => [x.id, x.name || x.id]);
@@ -158,7 +158,7 @@ function removeFinanceRecord(group, index) {
   if (!confirm(L('Remove this record? Input changes are not an undo history; download a backup first if needed.',
     '이 항목을 삭제할까요? 필요하면 먼저 백업을 다운로드하세요.'))) return;
   if (group === 'scenarios') {
-    const referenced = [...f.flows, ...f.rsu, ...f.espp, ...f.homes, ...f.dbBenefits, ...f.allocations, ...f.comparisons].some(x => x.scenarioId === item.id || x.endOnScenario === item.id) ||
+    const referenced = [...f.flows, ...f.rsu, ...f.espp, ...f.homes, ...f.dbBenefits, ...f.allocations, ...f.contributions, ...f.comparisons].some(x => x.scenarioId === item.id || x.endOnScenario === item.id) ||
       events.some(e => e.scenarioId === item.id) || Object.values(f.accounts).some(x => x.endOnScenario === item.id);
     if (referenced) { item.enabled = false; renderFinanceForm(); renderAll(); return; }
   }
@@ -302,6 +302,7 @@ function renderFinanceForm() {
   for (const [group, schema] of Object.entries(NWFinanceState.schemas)) {
     const groupName = ({ dbBenefits: L('DB / severance benefits', 'DB형·일시금 퇴직급여'),
       allocations: L('Automatic surplus investing', '신규 잉여자금 자동 투자'),
+      contributions: L('Phased monthly saving schedules', '단계별 월 고정 납입'),
       planningItems: L('Plan input review', '인생계획 입력 검토'),
       comparisons: L('Replacement revenue comparisons', '매출 대체 비교'),
       flows: L('Income & spending records', '수입·지출 항목'), scenarios: L('Life changes & switches', '이사·생활 변화'),
@@ -311,6 +312,12 @@ function renderFinanceForm() {
     details.id = 'finance-group-' + group;
     details.open = previouslyOpen.has(details.id) || group === 'flows';
     body.classList.add('finance-records');
+    if (group === 'contributions') {
+      const help = document.createElement('p');
+      help.textContent = L('Fixed monthly amounts in the receiving account currency, settled at eligible month ends after bills. End dates are exclusive. Deposits transfer existing cash, not spending or new income. Cash accounts can hold earmarked car/savings money. Missing inputs pause deposits. Do not also enter legacy annual contributions for the same account.',
+        '수령 계좌 통화의 월 고정액을 지출 정산 후 월말에 납입합니다. 종료일은 제외합니다. 현금→계좌 이동이며 소비나 신규 소득이 아닙니다. 차량·적금 대기는 목적자금 현금계좌로 구분할 수 있습니다. 필수 입력 미완료 시 보류하며 같은 계좌의 기존 연 납입과 중복 설정할 수 없습니다.');
+      body.appendChild(help);
+    }
     if (group === 'allocations' || group === 'planningItems' || group === 'comparisons') {
       const help = document.createElement('p'); help.id = 'finance-' + group + '-help';
       help.textContent = ({

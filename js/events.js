@@ -108,6 +108,7 @@ function renderEventTimeline() {
       try { if (event.value != null && event.value !== '') amount = nativeMoney(NWCore.number(event.value), event.currency); } catch (_) {}
       const kindLabel = event.type === 'deposit-return' ? L('Deposit refund / asset transfer', '보증금 반환·자산 이동') :
         event.type === 'deposit-pay' ? L('Deposit payment / asset transfer', '보증금 납부·자산 이동') :
+        event.type === 'saving' ? L('Monthly saving / asset transfer', '월 저축·자산 이동') :
         event.type === 'plan' ? L('Life change', '생활 변화') :
         event.timelineKind === 'schedule' ? (event.type.startsWith('expense') ? L('Spending schedule', '지출 적용') : L('Income schedule', '수입 적용')) :
         event.frequency === 'once' ? L('One-time cash flow', '일회성 현금흐름') : t(kind || 'ev.noName');
