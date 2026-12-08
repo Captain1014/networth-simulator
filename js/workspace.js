@@ -160,7 +160,7 @@ function confirmLegacyCurrency(raw) {
   return c;
 }
 function normalizedImport(raw) {
-  if ([2, 3, 4, NWCore.VERSION].includes(raw?.schemaVersion)) return NWCore.validate(raw);
+  if ([2, 3, 4, 5, NWCore.VERSION].includes(raw?.schemaVersion)) return NWCore.validate(raw);
   if (!raw || raw.schemaVersion != null || typeof raw.inputs !== 'object' || raw.inputs === null) throw new Error('schema');
   const c = confirmLegacyCurrency(raw);
   return c ? NWCore.migrate(raw, c) : null;

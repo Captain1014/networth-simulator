@@ -120,6 +120,58 @@ function runPolicyModelTests({ assert, near, equal, throws, base, account, flow,
   v.price = 5000; r = sim(s);
   near(r.rows[0].realAssets, 0, 'Unfunded vehicle cannot create an asset');
   assert(r.rows[0].shortfall > 0, 'Unfunded vehicle need reported');
+  pot.balance = '1200'; s.finance.accounts[pot.id].costBasis = 1200;
+  s.finance.accounts[pot.id].protectBalance = true;
+  v.price = 1000; v.releaseRemainder = true;
+  r = sim(s);
+  near(r.rows[0].invest, 280, 'Successful purchase releases only unused vehicle source cash');
+  near(r.rows[0].accSnapshot[0].balance, 0, 'Released vehicle pot has no residual balance');
+  near(r.rows[0].accSnapshot[0].costBasis, 0, 'Released vehicle pot has no residual basis');
+  near(r.rows[0].income, 0, 'Vehicle reserve release is not new earnings');
+  near(r.rows[0].netWorth, 1180, 'Reserve release does not create or destroy wealth');
+  equal(r.meta.journal.filter(e => e.kind === 'vehicle-reserve-release').length, 1, 'Reserve released once after purchase');
+  v.price = 5000; r = sim(s);
+  near(r.rows[0].accSnapshot[0].balance, 1200, 'Unfunded purchase leaves its protected reserve intact');
+  equal(r.meta.journal.filter(e => e.kind === 'vehicle-reserve-release').length, 0, 'Unfunded purchase cannot release reserve');
+  v.price = 1000; v.releaseRemainder = false; r = sim(s);
+  near(r.rows[0].accSnapshot[0].balance, 180, 'Legacy purchase leaves reserve intact unless release selected');
+  v.releaseRemainder = true; pot.currency = 'KRW'; pot.balance = '2400000';
+  s.finance.accounts[pot.id].costBasis = 2400000;
+  s.finance.cash.KRW = { ratePct: 10, interestTaxPct: 0, confirmed: true };
+  const otherPot = account(s, 'cash', 500);
+  r = sim(s);
+  near(r.rows[0].invest, 100 + 180 * 1.1, 'Released reserve stays in source currency and earns its bank rate');
+  near(r.rows[0].accSnapshot.find(a => a.id === otherPot.id).balance, 500, 'Unrelated cash pot is not swept');
+  const savedVehicle = NWCore.validate(JSON.parse(JSON.stringify(NWCore.validate(s)))).finance.vehicles[0];
+  equal(savedVehicle.releaseRemainder, true, 'Vehicle release setting survives backup round trip');
+  const ordinary = account(s, 'taxable', 0);
+  for (const c of ['USD', 'KRW']) s.finance.cashReserves[c] = { emergencyAmount: 0, earmarkAmount: 0 };
+  s.finance.allocations.push({ ...NWFinanceState.newRecord('allocations'), name: 'Synthetic surplus',
+    enabled: true, status: 'confirmed', currency: 'USD', accountId: ordinary.id, percentPct: 100 });
+  near(sim(s).rows[0].autoInvested, 0, 'Reserve principal release cannot initiate surplus investing');
+  s.finance.savingsPlans.push({ ...NWFinanceState.newRecord('savingsPlans'), name: 'Synthetic locked source',
+    enabled: true, status: 'confirmed', accountId: pot.id, start: '2030-01-01', months: 36,
+    amount: 0, interestPct: 0, matchPct: 0, interestTaxPct: 0 });
+  s.money.investAsset.USD = '2000';
+  r = sim(s);
+  near(r.rows[0].accSnapshot.find(a => a.id === pot.id).balance, 1200, 'Vehicle cleanup does not sweep locked term savings');
+  equal(r.meta.journal.filter(e => e.kind === 'vehicle-reserve-release').length, 0, 'Locked source is excluded from reserve release');
+  s = base('2026-01-01'); s.inputs.retireAge = '40'; s.finance.useDetailedFlows = true;
+  const dividendAccount = account(s, 'taxable', 1000000, { rate: '1.5' });
+  Object.assign(s.finance.accounts[dividendAccount.id], { dividendYieldPct: 1.5, dividendTaxPct: 80,
+    dividendSettlement: 'reinvest_until_retirement', qualifiedDividends: false });
+  policy(s, null, null);
+  flow(s, 'other', 100000, { frequency: 'annual_rate', taxTreatment: 'gross', continueAfterRetirement: true });
+  r = sim(s); row = r.rows[0];
+  near(row.investmentIncome, 15000, 'Annual US ledger recognizes gross dividends once');
+  near(row.usTax.agi, 115000, 'Cash dividends enter MAGI exactly once');
+  near(row.accSnapshot[0].costBasis, 1000000, 'US tax settlement does not reduce original basis on cash dividends');
+  near(row.accSnapshot[0].balance, 1000000, 'US cash dividend pays tax from the distribution, not share principal');
+  near(row.netWorth, 1115000 - row.taxes, 'US tax replaces effective rate instead of charging both');
+  near(row.taxes, row.usTax.total, 'Cash-dividend tax matches the single progressive ledger');
+  s.finance.accounts[dividendAccount.id].wrapper = 'isa_kr';
+  s.finance.accounts[dividendAccount.id].isaStart = '2026-01-01';
+  near(sim(s).rows[0].paidDividendsNet, 0, 'ISA approximation under US policy also retains dividends internally');
   s = base('2040-01-01'); s.finance.useDetailedFlows = true; s.money.investAsset.USD = '100000';
   flow(s, 'expense', 100, { start: '2036-01-01', end: '2041-01-01', retirementRole: 'additional' });
   flow(s, 'expense', 100, { start: '2036-01-01', end: '2042-01-01', retirementRole: 'additional' });

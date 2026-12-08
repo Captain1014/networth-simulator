@@ -1,7 +1,7 @@
 /* Pure data and persistence helpers. Amounts remain in their original currencies. */
 (() => {
   'use strict';
-  const VERSION = 5;
+  const VERSION = 6;
   const KEY = 'networth-simulator-state';
   const MONEY_IDS = [
     'investAsset', 'realEstate', 'vehicle', 'otherAsset', 'mortgage', 'studentLoan',
@@ -168,7 +168,7 @@
     };
   }
   function validate(raw) {
-    if (!object(raw) || ![2, 3, 4, VERSION].includes(raw.schemaVersion) || !object(raw.inputs) || !object(raw.money)) throw new Error('schema');
+    if (!object(raw) || ![2, 3, 4, 5, VERSION].includes(raw.schemaVersion) || !object(raw.inputs) || !object(raw.money)) throw new Error('schema');
     const s = emptyState();
     s.profileId = text(raw.profileId);
     if (!s.profileId) throw new Error('profile');
@@ -265,7 +265,7 @@
   }
   function migrate(raw, legacyCurrency) {
     if (!object(raw)) throw new Error('schema');
-    if ([2, 3, 4, VERSION].includes(raw.schemaVersion)) return validate(raw);
+    if ([2, 3, 4, 5, VERSION].includes(raw.schemaVersion)) return validate(raw);
     if (raw.schemaVersion != null || !object(raw.inputs)) throw new Error('schema');
     currency(legacyCurrency);
     const s = emptyState();

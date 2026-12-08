@@ -53,6 +53,7 @@
       price: N('Vehicle price / 차량 가격'),
       fees: N('Acquisition costs (blank = unknown) / 취득 부대비용'),
       sourceAccountId: N('Use this cash pot first / 우선 사용할 현금계좌'),
+      releaseRemainder: B('Return unused source cash after successful purchase / 구매 성공 후 남은 준비금을 일반 현금으로 반환'),
       depreciationPct: P('Annual depreciation assumption % / 연 감가상각 가정', null, 0, 100),
       saleDate: D('Sale date (blank = not assumed sold) / 처분일 (빈칸 = 처분 미가정)'),
     },
@@ -182,6 +183,8 @@
     qualification: E('Roth assumption / Roth 인출 가정', ['custom', 'qualified_assumed'], 'custom'),
     costBasis: N('Cost basis in account currency (blank = unknown) / 취득원가'),
     dividendYieldPct: P('Dividend yield included in total return % / 총수익률 중 배당', 0, 0, 100),
+    dividendSettlement: E('Dividend settlement (ordinary brokerage only) / 배당 처리 (일반 증권계좌만)',
+      ['reinvest', 'reinvest_until_retirement'], 'reinvest'),
     dividendTaxPct: P('Dividend effective tax % / 배당 유효세율'),
     capitalGainsTaxPct: P('Realized gain effective tax % / 실현차익 유효세율'),
     interestTaxPct: P('Interest effective tax % / 이자 유효세율'),
@@ -213,7 +216,7 @@
   };
   function defaults() {
     return {
-      version: 5, useDetailedFlows: false, migrationReviewed: false, legacyEventsArchived: false,
+      version: 6, useDetailedFlows: false, migrationReviewed: false, legacyEventsArchived: false,
       cashReserves: { USD: record({}, reserveSchema), KRW: record({}, reserveSchema) },
       allocations: [], contributions: [], savingsPlans: [], vehicles: [], planningItems: [], comparisons: [],
       usPolicy: record({}, usPolicySchema),
@@ -284,7 +287,7 @@
   function normalize(raw, state) {
     const d = defaults();
     if (raw == null) raw = {};
-    if (!object(raw) || (raw.version != null && ![1, 2, 3, 4, 5].includes(raw.version))) throw new Error('finance-schema');
+    if (!object(raw) || (raw.version != null && ![1, 2, 3, 4, 5, 6].includes(raw.version))) throw new Error('finance-schema');
     const out = { ...d };
     out.useDetailedFlows = field(raw.useDetailedFlows, B('', false));
     out.migrationReviewed = field(raw.migrationReviewed, B('', false));
