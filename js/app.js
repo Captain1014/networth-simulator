@@ -1115,7 +1115,7 @@ function addEvent(opts = {}) {
   const ev = {
     id,
     currency: opts.currency || 'USD',
-    type: opts.type || 'income',
+    type: opts.type || (financeEnsure().useDetailedFlows ? 'lumpsum-out' : 'income'),
     name: opts.name || '',
     value: opts.value ?? '',
   };
@@ -1127,6 +1127,7 @@ function addEvent(opts = {}) {
   events.unshift(ev);
   renderEventList();
   renderAll();
+  focusLifeEvent(id);
 }
 
 function removeEvent(id) {
@@ -1238,11 +1239,14 @@ function renderEventList() {
 // MOBILE TABS
 // ═══════════════════════════════════════════════════
 function mTab(t) {
-  if (window.innerWidth > 768) return;
-  ['basic', 'accounts', 'events', 'chart', 'table'].forEach(k => {
+  const panels = window.innerWidth > 768 ? ['basic', 'accounts', 'events'] : ['basic', 'accounts', 'events', 'chart', 'table'];
+  if (!panels.includes(t)) return;
+  panels.forEach(k => {
     document.getElementById('mn-' + k)?.classList.toggle('active', k === t);
     document.getElementById('panel-' + k)?.classList.toggle('active', k === t);
   });
+  document.querySelectorAll('[data-input-panel]').forEach(button =>
+    button.setAttribute('aria-pressed', String(button.dataset.inputPanel === t)));
   if (t === 'chart' && chartInst) setTimeout(() => chartInst.resize(), 50);
 }
 

@@ -1165,3 +1165,122 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+/* Readable defaults; technical detail remains available on demand. */
+details:not([open]) > :not(summary) { display: none !important; }
+:root { --text2: #b3b3c6; --text3: #9292a9; }
+.app { grid-template-columns: 320px minmax(0, 1fr); }
+.right-panel, .left-panel { min-width: 0; }
+.left-panel > .tab-panel:not(.active) { display: none; }
+.input-navigation {
+  display: flex; gap: 6px; padding: 12px; position: sticky; top: 0;
+  background: var(--surface); z-index: 6; border-bottom: 1px solid var(--border);
+}
+.input-navigation button, .review-plans-button, .projection-status button {
+  padding: 9px 12px; min-height: 40px; border: 1px solid var(--border2); border-radius: 7px;
+  background: var(--card2); color: var(--text2); font: inherit; cursor: pointer;
+}
+.input-navigation button { flex: 1; font-size: 12px; }
+.input-navigation button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); background: rgba(212,168,83,.08); }
+.header { padding: 18px 24px; }
+.header > div:last-child { flex: 1; min-width: 0; }
+.header-tools { margin-top: 8px; font-size: 12px; color: var(--text2); }
+.header-tools > summary, .input-disclosure > summary, .input-assumptions > summary { cursor: pointer; }
+.header-tools-body { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+.header-tools-body button { margin: 0 !important; min-height: 36px; font-size: 12px !important; }
+.workspace-bar { padding: 10px 24px; }
+.workspace-top { gap: 8px; }
+#saveStatus { font-size: 11px; overflow-wrap: anywhere; }
+.finance-actions { margin-top: 0; }
+.primary-actions button { min-height: 42px; }
+.workspace-bar .primary-action { border-color: var(--gold); background: var(--gold); color: var(--bg); font-weight: 600; }
+#workspaceTools { font-size: 11px; margin-top: 10px; }
+#workspaceTools.needs-attention > summary { color: var(--gold); }
+.input-disclosure > summary { font-weight: 500; font-size: 13px; color: var(--text2); }
+.input-disclosure-body { padding-top: 14px; }
+.input-assumptions { font-size: 11px; padding: 5px 0; }
+.input-assumptions > .field { padding-top: 10px; }
+.finance-legacy-inactive { display: none; }
+.section { padding: 18px; }
+.sec-title { color: var(--text2); letter-spacing: .8px; font-size: 11px; }
+.field label { font-size: 12px; }
+.iw input { padding-block: 10px; font-size: 14px; }
+.summary-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.summary-row .sum-card { min-width: 0; padding: 20px 16px; }
+.sum-card .lbl { font-size: 11px; letter-spacing: .25px; }
+.sum-card .val { font-size: clamp(18px, 1.8vw, 24px); overflow: hidden; text-overflow: ellipsis; }
+.sum-card .sub { font-size: 11px; line-height: 1.5; }
+.chart-wrap { padding: 24px; }
+#mainChart { max-height: 300px; }
+.chart-mode-bar { padding: 12px 20px; margin-bottom: 0; flex-wrap: wrap; }
+.sc-bar { padding-block: 12px; }
+.finance-report { padding: 14px 20px; }
+.projection-status { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.projection-status p { color: var(--gold); margin: 0; line-height: 1.6; }
+.projection-status.has-funding-gap p { color: var(--red); font-weight: 600; }
+.projection-status button { flex-shrink: 0; font-size: 12px; }
+#financeCalculationDetails { margin-top: 12px; }
+#financeCalculationDetails > summary { cursor: pointer; color: var(--text2); }
+#financeCalculationDetails[open] { padding-bottom: 12px; }
+#financeCalculationDetails h3 { margin-top: 18px; font-size: 14px; }
+#financeCalculationDetails details { margin-top: 12px; }
+#financeCalculationDetails li { margin-block: 5px; }
+.tbl-top { gap: 10px; flex-wrap: wrap; padding-block: 16px 10px; }
+.tbl-top > span { flex: 1 0 180px; color: var(--text2); font-size: 13px; text-transform: none; letter-spacing: 0; }
+.tbl-top label { white-space: nowrap; min-height: 32px; }
+.table-help { font-size: 11px; line-height: 1.65; color: var(--text3); max-width: 90ch; padding-bottom: 14px; }
+.summary-table { min-width: 700px; }
+.summary-table th { white-space: normal; font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; padding: 12px 8px; }
+.summary-table td { padding: 12px 8px; font-size: 12px; white-space: nowrap; }
+.summary-table th:not(:first-child), .summary-table td:not(:first-child) { text-align: right; font-family: var(--mono); min-width: 0; }
+.summary-table [data-column="netWorth"] { color: var(--gold); font-weight: 600; }
+.summary-table .funding-gap-row { background: rgba(224,96,96,.05); }
+.table-detail-toggle { color: var(--teal); }
+.finance-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; position: sticky; top: -24px; padding-block: 12px; background: var(--card); z-index: 3; }
+.finance-tabs button { min-width: 0; min-height: 44px; font-size: 13px; padding: 8px; }
+.finance-tabs button[aria-selected="true"] { border-color: var(--gold); color: var(--gold); background: rgba(212,168,83,.08); }
+.finance-tab-help, .finance-technical-note { font-size: 13px; color: var(--text2); line-height: 1.7; margin-bottom: 14px; }
+.finance-section { padding: 12px; margin-top: 10px; }
+.finance-section > summary { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.finance-grid { gap: 16px; }
+.finance-field label { font-size: 13px; }
+.finance-field input, .finance-field select { min-height: 42px; }
+.finance-advanced-fields { grid-column: 1 / -1; background: rgba(255,255,255,.015); }
+.finance-advanced-fields > summary { color: var(--text3); font-size: 12px; }
+.finance-records > p, .finance-grid > p { grid-column: 1 / -1; font-size: 12px; color: var(--text2); line-height: 1.7; }
+.finance-allocation-status, .finance-comparison-result { grid-column: 1 / -1; }
+.timeline-filter { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); margin-bottom: 12px; }
+.timeline-filter input { width: 17px; height: 17px; }
+.review-plans-button { font-size: 12px; margin-bottom: 12px; color: var(--teal); }
+.event-timeline-button { padding: 14px; gap: 6px; }
+.event-timeline-detail { font-size: 12px; line-height: 1.6; }
+#eventEditorDetails > summary { cursor: pointer; font-size: 12px; color: var(--text2); margin-bottom: 12px; }
+@media (max-width: 1100px) and (min-width: 769px) {
+  .app { grid-template-columns: 280px minmax(0, 1fr); }
+  .sum-card .val { font-size: 18px; }
+}
+@media (max-width: 768px) {
+  .app { display: block; }
+  .input-navigation { display: none; }
+  .header { padding: 14px 16px; }
+  .workspace-bar { padding: 12px 16px; }
+  .workspace-top { align-items: flex-start; }
+  .primary-actions { display: grid; grid-template-columns: 1fr; }
+  .workspace-top .primary-actions { flex-basis: 100%; }
+  .primary-actions button { width: 100%; }
+  .summary-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary-row .sum-card { padding: 16px 12px; }
+  .sum-card .val { font-size: 21px; }
+  .chart-wrap { padding: 18px 12px; }
+  #mainChart { max-height: 240px; }
+  .finance-report { padding: 14px; }
+  .projection-status { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .projection-status button { min-height: 44px; }
+  .table-help { padding-inline: 14px; }
+  .summary-table th:nth-child(2), .summary-table td:nth-child(2) { min-width: 0; }
+  .summary-table td { font-size: 12px; }
+  .finance-tabs { top: -18px; }
+  .finance-tabs button { font-size: 12px; min-height: 48px; }
+  .finance-grid { grid-template-columns: minmax(0, 1fr); }
+  .finance-field input, .finance-field select { font-size: 16px; min-height: 44px; }
+}
