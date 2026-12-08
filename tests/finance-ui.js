@@ -160,6 +160,69 @@ async function runFinanceUiTests({ assert, equal, near }) {
   closeFinanceSettings();
   await runAllocationUiTests({ assert, equal, near });
   await runContributionUiTests({ assert, equal, near });
+  await runPolicyUiTests({ assert, equal, near });
+}
+async function runPolicyUiTests({ assert, equal, near }) {
+  const s = NWCore.emptyState();
+  s.projectionStartDate = '2026-01-01';
+  s.fx = { base: 'USD', quote: 'KRW', rate: 2000, date: NWCore.today(), fetchedAt: new Date().toISOString(), source: 'manual' };
+  Object.assign(s.inputs, { currentAge: '40', retireAge: '70', inflation: '0', returnVolatility: '0' });
+  s.finance.useDetailedFlows = true;
+  s.finance.flows.push({ ...NWFinanceState.newRecord('flows'), name: 'Synthetic US payroll',
+    kind: 'salary', currency: 'USD', amount: 150000, frequency: 'annual_rate', start: '2026-01-01',
+    status: 'confirmed', taxTreatment: 'gross', taxPct: 30, growthPct: 0, payDay: 31 });
+  s.accounts = [{ id: 1, type: 'traditional', currency: 'USD', name: 'Synthetic future 401k', balance: '0', rate: '0', retireDrawAge: '60' },
+    { id: 2, type: 'roth', currency: 'USD', name: 'Synthetic Roth IRA', balance: '0', rate: '0', retireDrawAge: '60' }];
+  for (const c of ['USD', 'KRW']) s.finance.cash[c] = { ratePct: 0, interestTaxPct: 0, confirmed: true };
+  applyWorkspaceState(s); setChartMode('single'); renderAll(); openFinanceSettings();
+  const change = (id, value) => {
+    const e = document.getElementById(id);
+    if (!e) throw Error('Missing policy input: ' + id);
+    if (e.type === 'checkbox') e.checked = value; else e.value = String(value);
+    e.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  for (const [key, value] of Object.entries({ start: '2026-01-01', kAccountId: 1, kEmployeeAnnual: 2000,
+    matchPct: 100, matchCapAnnual: 2000, rothAccountId: 2, rothMaximize: true,
+    indexPct: 0, spouseIncomeAnnual: 0, california: false, enabled: true })) change('finance-usPolicy-' + key, value);
+  near(simulate()[0].usTax.roth, 7500, 'Actual policy form makes only eligible Roth deposits');
+  near(simulate()[0].usTax.deferrals, 2000, 'Actual policy form transfers pre-tax saving');
+  assert(!document.getElementById('financeFormError').textContent, 'Valid policy form leaves no validation error');
+  flushStateSave();
+  change('finance-usPolicy-matchCapAnnual', 1500);
+  near(simulate()[0].employerContributions, 1500, 'Match-cap edit survives autosave state replacement');
+  closeFinanceSettings(); openYearDetail(2026);
+  assert(document.getElementById('yearUsTax'), 'Annual detail exposes progressive tax components');
+  closeYearDetail();
+  addAccount({ type: 'cash', currency: 'KRW', name: 'Synthetic term pot', rate: '0' });
+  const potId = accounts.at(-1).id;
+  openFinanceSettings(); addFinanceRecord('savingsPlans');
+  change('finance-savingsPlans-0-accountId', potId);
+  change('finance-savingsPlans-0-start', '2027-01-01');
+  change('finance-savingsPlans-0-amount', 100000);
+  change('finance-savingsPlans-0-interestPct', 5);
+  change('finance-savingsPlans-0-matchPct', 6);
+  change('finance-savingsPlans-0-eligibilityAssumed', true);
+  change('finance-savingsPlans-0-enabled', true);
+  equal(UI.financeTab, 'saving', 'Term savings belongs to saving navigation');
+  addFinanceRecord('vehicles');
+  equal(UI.financeTab, 'plans', 'Vehicle transactions belong to life plans');
+  assert([...document.getElementById('finance-vehicles-0-sourceAccountId').options].some(x => x.value === String(potId)), 'Vehicle funding selector shows named cash accounts');
+  const state = getStateForExport();
+  const cipher = await encryptData('synthetic-policy-backup', await gzipCompressUtf8(JSON.stringify(state)));
+  const restored = NWCore.validate(await backupCipherToState('synthetic-policy-backup', cipher));
+  equal(restored.finance.usPolicy, state.finance.usPolicy, 'Encrypted backup retains US policy');
+  equal(restored.finance.savingsPlans, state.finance.savingsPlans, 'Encrypted backup retains maturity and grant assumptions');
+  equal(restored.finance.vehicles, state.finance.vehicles, 'Encrypted backup retains vehicle inputs');
+  closeFinanceSettings();
+  W.state.finance.model.runs = 2;
+  await runMonteCarloUI();
+  assert(mcResult && mcResult.runs === 2, 'Worker runs progressive tax, Roth and maturity policies');
+  removeAccount(1);
+  equal(getStateForExport().finance.usPolicy.kAccountId, null, 'Deleting 401k account safely clears policy destination');
+  undoDelete();
+  equal(getStateForExport().finance.usPolicy.kAccountId, 1, 'Undo restores policy destination with account');
+  removeAccount(potId);
+  assert(!getStateForExport().finance.savingsPlans[0].enabled, 'Deleting term pot disables its saving plan');
 }
 async function runContributionUiTests({ assert, equal, near }) {
   const s = NWCore.emptyState();

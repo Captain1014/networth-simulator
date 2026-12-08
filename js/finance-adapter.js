@@ -44,7 +44,7 @@ function financeMonteCarloAsync(state) {
   if (typeof Worker === 'undefined') return Promise.resolve(NWFinanceEngine.monteCarlo(state));
   return new Promise((resolve, reject) => {
     const script = document.querySelector('script[src*="finance-adapter.js"]');
-    const url = new URL('finance-worker.js?v=20261208-2', script.src);
+    const url = new URL('finance-worker.js?v=20261208-3', script.src);
     const worker = new Worker(url);
     const timeout = setTimeout(() => { worker.terminate(); reject(new Error('simulation-timeout')); }, 180000);
     worker.onmessage = event => {
@@ -377,6 +377,16 @@ function financeTimelineItems() {
   const result = events.filter(e => !(f.useDetailedFlows && ['income', 'expense', 'income-add', 'expense-add'].includes(e.type)))
     .map(e => ({ ...e, timelineKind: ['income', 'expense', 'income-add', 'expense-add'].includes(e.type) ? 'schedule' : 'event',
       frequency: ['income', 'expense', 'income-add', 'expense-add'].includes(e.type) ? 'annual_rate' : undefined }));
+  for (const p of f.savingsPlans) if (p.start) {
+    const account = accounts.find(a => a.id === Number(p.accountId));
+    result.push({ id: p.id + '-maturity', date: NWFinancePolicy.addMonths(p.start, Number(p.months) || 36),
+      type: 'savings-maturity', name: p.name, currency: account?.currency || 'KRW',
+      value: p.amount == null ? '' : Number(p.amount) * Number(p.months),
+      financeRef: p.id, status: p.status, enabled: p.enabled, scenarioId: p.scenarioId, timelineKind: 'event' });
+  }
+  for (const v of f.vehicles) if (v.date) result.push({ id: v.id, date: v.date, type: 'vehicle-purchase',
+    name: v.name, currency: v.currency, value: v.price ?? '', financeRef: v.id,
+    status: v.status, enabled: v.enabled, scenarioId: v.scenarioId, timelineKind: 'event' });
   for (const rule of f.contributions) if (rule.start) {
     const account = accounts.find(x => x.id === Number(rule.accountId));
     result.push({ id: rule.id, date: rule.start, type: 'saving', value: rule.amount ?? '',

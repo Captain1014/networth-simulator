@@ -49,6 +49,35 @@
       if (scenario.status !== 'confirmed') warn(`Scenario provisional / 잠정 시나리오: ${scenario.name || scenario.id}`);
     }
     const ageDate = value => `${year(start) + Number(value) - startAge}-01-01`;
+    cut(f.usPolicy.start); cut(f.usPolicy.end);
+    if (f.usPolicy.enabled) {
+      warn('US/CA planning estimate: 2026 reference rules; future indexing assumed; no AMT, credits, treaty/PFIC or RMD determination / 미국 세금은 참조세법 기반 추정이며 확정 세무신고 아님');
+      if (f.usPolicy.spouseIncomeAnnual == null) warn('Spouse income unknown; own income only in joint-filing estimate / 배우자 소득 미입력·본인 소득만 합산신고 추정');
+      if (!f.usPolicy.matchConfirmed) warn('Employer match is a scenario, not verified plan terms / 회사 매칭은 미확정 시나리오');
+    }
+    const savingsPlans = f.savingsPlans.filter(enabled).filter(p => {
+      if (!p.start || p.amount == null || p.interestPct == null || p.accountId == null ||
+          (p.eligibilityAssumed && p.matchPct == null)) {
+        warn(`Savings inputs missing; excluded / 적금 필수 입력 미확인: ${p.name}`); return false;
+      }
+      const sc = p.scenarioId ? scenarios.get(p.scenarioId) : null;
+      if ((sc?.start && p.start < sc.start) || (sc?.end && p.start >= sc.end)) return false;
+      if (NWFinancePolicy.addMonths(p.start, p.months) < start) {
+        warn(`Past savings maturity not replayed / 기준일 전 적금 만기 재반영 안 함: ${p.name}`); return false;
+      }
+      warn(`Term savings assumptions conditional / 적금 가입·금리·혜택 가정: ${p.name}`);
+      cut(p.start);
+      operation(NWFinancePolicy.addMonths(p.start, p.months), 'savings-maturity', p.id, 1);
+      return true;
+    });
+    for (const vehicle of f.vehicles.filter(enabled)) {
+      if (!vehicle.date || vehicle.price == null) { warn(`Vehicle inputs missing / 차량 필수 입력 미확인: ${vehicle.name}`); continue; }
+      warn(`Vehicle valuation/costs provisional / 차량 가치·비용 추정: ${vehicle.name}`);
+      const sc = vehicle.scenarioId ? scenarios.get(vehicle.scenarioId) : null;
+      if ((sc?.start && vehicle.date < sc.start) || (sc?.end && vehicle.date >= sc.end)) continue;
+      operation(vehicle.date, 'vehicle-buy', vehicle, 7);
+      if (vehicle.saleDate) operation(vehicle.saleDate, 'vehicle-sell', vehicle.id, 1);
+    }
     const allocations = f.allocations.filter(enabled);
     const contributions = f.contributions.filter(enabled);
     for (const rule of contributions) {
@@ -253,7 +282,7 @@
     }
     for (const list of operations.values()) list.sort((a, b) => a.priority - b.priority || (Number(a.data?.id) || 0) - (Number(b.data?.id) || 0));
     return { state, f, start, end, retireDate, startAge, lastYear, flows, operations, segments,
-      scenarios, grants, espp, dbBenefits, allocations, contributions, useTarget, targets, warnings: [...warnings], usd, money, ageDate };
+      scenarios, grants, espp, dbBenefits, allocations, contributions, savingsPlans, useTarget, targets, warnings: [...warnings], usd, money, ageDate };
   }
   window.NWFinanceTimeline = { compile, yearFraction, ms, iso };
 })();

@@ -12,7 +12,50 @@
     status: E('Confidence / 확정 상태', ['confirmed', 'estimated', 'unknown'], 'estimated'),
     scenarioId: S('Scenario ID (blank = baseline) / 시나리오 ID'),
   };
+  const usPolicySchema = {
+    enabled: B('Enable US/California tax and retirement estimates / 미국·CA 세금·은퇴저축 추정 사용'),
+    scenarioId: S('Linked US move scenario / 미국 이동 연결 시나리오'),
+    start: D('US tax residency assumption start / 미국 세법상 거주 시작 가정'),
+    end: D('US policy end (exclusive) / 미국 정책 종료일'),
+    filingStatus: E('Filing status assumption / 신고형태 가정', ['joint', 'single'], 'joint'),
+    spouseIncomeAnnual: N('Other spouse annual ordinary income USD (blank = unknown) / 배우자 연 소득 USD (빈칸 미확인)'),
+    indexPct: P('Future indexed threshold growth assumption % / 미래 한도·과세구간 인상 가정', 2.5, 0, 10),
+    kAccountId: N('Future pre-tax 401(k) account / 미래 세전 401(k) 계좌'),
+    kEmployeeAnnual: N('Planned employee annual deferral USD / 본인 연 납입 USD'),
+    matchPct: P('Employer match per employee dollar % / 본인 납입 대비 회사 매칭', 100, 0, 1000),
+    matchCapAnnual: N('Employer annual match cap USD / 회사 매칭 연 상한 USD'),
+    matchSalaryPct: P('Optional matchable salary % / 매칭 대상 급여 비율 (선택)', null, 0, 100),
+    matchConfirmed: B('Employer plan terms verified / 실제 회사 조건 확인'),
+    rothAccountId: N('Roth IRA destination / Roth IRA 수령계좌'),
+    rothMaximize: B('Contribute to Roth IRA at year end if eligible / 자격 내 연말 Roth IRA 납입'),
+    otherIraAnnual: N('Other annual IRA contributions USD / 다른 IRA 연 납입 USD', 0),
+    california: B('Include California income tax and SDI / CA 소득세·SDI 포함', true),
+    sdiPct: P('CA SDI assumption % / CA SDI 가정', 1.3),
+    gainsTreatment: E('Brokerage realized-gain assumption / 실현차익 보유기간 가정', ['ordinary', 'long_term'], 'ordinary'),
+  };
   const schemas = {
+    savingsPlans: {
+      ...common, enabled: B('Enable conditional savings scenario / 가입 가정 사용'),
+      accountId: N('Dedicated cash account / 전용 현금계좌'),
+      start: D('Assumed opening date / 가입 가정일'),
+      months: N('Term in months / 가입 개월', 36, 120),
+      amount: N('Monthly principal / 월 납입 원금'),
+      interestPct: P('Annual simple interest assumption % / 연 단리 이율 가정', null, 0, 100),
+      matchPct: P('Grant per paid principal % (not annual yield) / 납입 원금별 기여금 비율', null, 0, 100),
+      eligibilityAssumed: B('Assume grant/tax eligibility (not verified approval) / 기여금·비과세 자격 충족 가정'),
+      interestTaxPct: P('Interest tax without qualifying exemption % / 비과세 미충족 시 이자세율', 15.4),
+      matchInterest: B('Interest also accrues on conditional grant / 조건부 기여금에도 이자 적용', true),
+    },
+    vehicles: {
+      ...common, enabled: B('Enable vehicle transaction / 차량 거래 사용'),
+      currency: E('Currency / 통화', ['KRW', 'USD']),
+      date: D('Purchase date assumption / 구매 가정일'),
+      price: N('Vehicle price / 차량 가격'),
+      fees: N('Acquisition costs (blank = unknown) / 취득 부대비용'),
+      sourceAccountId: N('Use this cash pot first / 우선 사용할 현금계좌'),
+      depreciationPct: P('Annual depreciation assumption % / 연 감가상각 가정', null, 0, 100),
+      saleDate: D('Sale date (blank = not assumed sold) / 처분일 (빈칸 = 처분 미가정)'),
+    },
     contributions: {
       ...common,
       accountId: N('Receiving savings account / 수령 저축·투자계좌'),
@@ -32,7 +75,7 @@
     planningItems: {
       name: S('Plan / 계획'), enabled: B('Show in review list / 검토 목록 표시', true),
       referenceGroup: E('Linked input group / 연결 입력 종류',
-        ['none', 'flows', 'accounts', 'scenarios', 'rsu', 'espp', 'homes', 'dbBenefits', 'allocations', 'contributions', 'comparisons', 'cash', 'retirement', 'benefits']),
+        ['none', 'flows', 'accounts', 'scenarios', 'rsu', 'espp', 'homes', 'dbBenefits', 'allocations', 'contributions', 'comparisons', 'savingsPlans', 'vehicles', 'usPolicy', 'cash', 'retirement', 'benefits']),
       referenceId: S('Linked input / 연결 입력'),
       targetDate: D('Target date (if known) / 목표 날짜'),
       targetYear: N('Target year (if only year known) / 목표 연도', null, 9900),
@@ -157,6 +200,12 @@
     balanceConfirmed: B('Current balance confirmed / 현재 잔액 확인', true),
     returnConfirmed: B('Return assumption reviewed (off = principal-only placeholder) / 수익률 가정 확인 (꺼짐 = 원금만 임시 계산)', true),
     protectBalance: B('Earmark this cash account (required spending may use it) / 현금계좌 목적자금 보호 (필수 지출에는 사용 가능)'),
+    wrapper: E('Account wrapper / 절세 계좌 구분', ['none', 'isa_kr'], 'none'),
+    isaStart: D('ISA opening assumption / ISA 개설 가정일'),
+    isaExemption: N('ISA eligible-profit exemption / ISA 과세대상 수익 비과세 한도', 2000000),
+    isaTaxPct: P('ISA eligible-profit settlement tax % / ISA 과세대상 수익 정산 세율', 9.9),
+    isaEarlyTaxPct: P('Before minimum holding period effective tax % / 의무기간 전 유효세율', 15.4),
+    qualifiedDividends: B('Assume dividends qualify for US preferential rates / 미국 적격배당 과세 가정'),
   };
   const reserveSchema = {
     emergencyAmount: N('Emergency cash target / 비상금 목표'),
@@ -164,9 +213,10 @@
   };
   function defaults() {
     return {
-      version: 4, useDetailedFlows: false, migrationReviewed: false, legacyEventsArchived: false,
+      version: 5, useDetailedFlows: false, migrationReviewed: false, legacyEventsArchived: false,
       cashReserves: { USD: record({}, reserveSchema), KRW: record({}, reserveSchema) },
-      allocations: [], contributions: [], planningItems: [], comparisons: [],
+      allocations: [], contributions: [], savingsPlans: [], vehicles: [], planningItems: [], comparisons: [],
+      usPolicy: record({}, usPolicySchema),
       cash: { USD: { ratePct: 0, interestTaxPct: null, confirmed: false },
         KRW: { ratePct: 0, interestTaxPct: null, confirmed: false } },
       accounts: {}, flows: [], scenarios: [], rsu: [], espp: [], homes: [], dbBenefits: [],
@@ -234,7 +284,7 @@
   function normalize(raw, state) {
     const d = defaults();
     if (raw == null) raw = {};
-    if (!object(raw) || (raw.version != null && ![1, 2, 3, 4].includes(raw.version))) throw new Error('finance-schema');
+    if (!object(raw) || (raw.version != null && ![1, 2, 3, 4, 5].includes(raw.version))) throw new Error('finance-schema');
     const out = { ...d };
     out.useDetailedFlows = field(raw.useDetailedFlows, B('', false));
     out.migrationReviewed = field(raw.migrationReviewed, B('', false));
@@ -252,6 +302,7 @@
       out.accounts[a.id] = record({ ...raw.accounts?.[a.id], model }, accountSchema);
       const cfg = out.accounts[a.id];
       if (cfg.protectBalance && model !== 'cash') throw new Error('protected-cash-account');
+      if (cfg.wrapper === 'isa_kr' && a.type !== 'taxable') throw new Error('isa-account-type');
       if (cfg.model !== model) throw new Error('account-tax-model');
       if (cfg.costBasis != null && cfg.model === 'brokerage' && cfg.costBasis > 1e15) throw new Error('basis');
       if (cfg.dividendYieldPct > Math.max(0, Number(a.rate) + 100)) throw new Error('dividend-yield');
@@ -279,7 +330,7 @@
     const allIds = Object.keys(schemas).flatMap(key => out[key].map(x => x.id));
     if (new Set(allIds).size !== allIds.length) throw new Error('finance-global-id');
     const accountIds = new Set(state.accounts.map(x => x.id));
-    for (const group of ['flows', 'rsu', 'espp', 'homes', 'dbBenefits', 'allocations', 'contributions', 'comparisons']) {
+    for (const group of ['flows', 'rsu', 'espp', 'homes', 'dbBenefits', 'allocations', 'contributions', 'comparisons', 'savingsPlans', 'vehicles']) {
       for (const item of out[group]) {
         if (item.scenarioId && !scenarioIds.has(item.scenarioId)) throw new Error('scenario-reference');
         if (item.endOnScenario && !scenarioIds.has(item.endOnScenario)) throw new Error('scenario-reference');
@@ -303,6 +354,39 @@
             (other.start || '1900-01-01') < (rule.end || '9999-12-31')) throw new Error('contribution-overlap');
       }
     }
+    out.usPolicy = record(raw.usPolicy ?? {}, usPolicySchema);
+    const policy = out.usPolicy;
+    if (policy.scenarioId && !scenarioIds.has(policy.scenarioId)) throw new Error('scenario-reference');
+    if (policy.start && policy.end && policy.end <= policy.start) throw new Error('us-policy-dates');
+    for (const [key, type] of [['kAccountId', 'traditional'], ['rothAccountId', 'roth']]) {
+      if (policy[key] == null) continue;
+      const a = state.accounts.find(x => x.id === policy[key]);
+      if (!a || a.currency !== 'USD' || a.type !== type || out.accounts[a.id].owner !== 'self') throw new Error('us-retirement-account');
+      if (Number(a.contribSelf) > 0 || Number(a.contribSelfRate) > 0 ||
+          out.contributions.some(r => r.enabled && r.status !== 'unknown' && r.accountId === a.id)) {
+        if (policy.enabled) throw new Error('us-retirement-overlap');
+      }
+      if (key === 'kAccountId' && policy.enabled && (Number(a.contribEmployer) > 0 ||
+          Number(a.contribEmployerRate) > 0 || a.employerMatchMode === 'match' ||
+          (out.accounts[a.id].employerFixedAnnual ?? 0) > 0)) throw new Error('us-employer-overlap');
+    }
+    const savingAccounts = new Set();
+    for (const plan of out.savingsPlans) {
+      if (!Number.isInteger(plan.months) || plan.months < 1) throw new Error('savings-term');
+      if (plan.accountId == null) continue;
+      const a = state.accounts.find(x => x.id === plan.accountId);
+      if (!a || a.type !== 'cash') throw new Error('savings-cash-account');
+      if (!plan.enabled || plan.status === 'unknown') continue;
+      if (savingAccounts.has(a.id)) throw new Error('savings-account-overlap');
+      savingAccounts.add(a.id);
+      if (Number(a.contribSelf) > 0 || Number(a.contribSelfRate) > 0 ||
+          out.contributions.some(r => r.enabled && r.status !== 'unknown' && r.accountId === a.id) ||
+          out.allocations.some(r => r.enabled && r.status !== 'unknown' && r.accountId === a.id)) throw new Error('savings-contribution-overlap');
+    }
+    for (const vehicle of out.vehicles) {
+      if (vehicle.saleDate && vehicle.date && vehicle.saleDate <= vehicle.date) throw new Error('vehicle-sale-date');
+      if (vehicle.sourceAccountId != null && !state.accounts.some(a => a.id === vehicle.sourceAccountId && a.type === 'cash')) throw new Error('vehicle-cash-source');
+    }
     for (const rule of out.allocations) {
       if (rule.accountId != null && state.accounts.find(a => a.id === rule.accountId)?.type !== 'taxable') throw new Error('allocation-brokerage');
       for (const other of out.allocations) {
@@ -319,9 +403,9 @@
       if (item.targetYear != null && (!Number.isInteger(item.targetYear) || item.targetYear < 1900)) throw new Error('plan-year');
       if (item.targetAge != null && (!Number.isInteger(item.targetAge) || item.targetAge < 1)) throw new Error('plan-age');
       // Some settings are normalized later; validate those singleton links below.
-      if (item.referenceId && !['retirement', 'benefits'].includes(item.referenceGroup) &&
+      if (item.referenceId && !['retirement', 'benefits', 'usPolicy'].includes(item.referenceGroup) &&
           !linkedRecord({ ...state, finance: out }, item)) throw new Error('plan-reference');
-      if (['retirement', 'benefits'].includes(item.referenceGroup) && item.referenceId &&
+      if (['retirement', 'benefits', 'usPolicy'].includes(item.referenceGroup) && item.referenceId &&
           item.referenceId !== item.referenceGroup) throw new Error('plan-reference');
     }
     for (const cfg of Object.values(out.accounts)) {
@@ -439,7 +523,7 @@
     const f = state.finance, group = item.referenceGroup, id = item.referenceId;
     if (group === 'accounts') return state.accounts.find(x => String(x.id) === id);
     if (group === 'cash') return ['USD', 'KRW'].includes(id) ? f.cash[id] : null;
-    if (['retirement', 'benefits'].includes(group)) return id === group ? f[group] : null;
+    if (['retirement', 'benefits', 'usPolicy'].includes(group)) return id === group ? f[group] : null;
     return Array.isArray(f[group]) ? f[group].find(x => x.id === id) : null;
   }
   function allocationIssues(state, rule) {
@@ -491,6 +575,20 @@
         missing.push(...allocationIssues(state, target));
         included = active && !allocationIssues(state, target).length &&
           (!model || (target.start || state.projectionStartDate) < model.end && (!target.end || target.end > model.start));
+      } else if (group === 'savingsPlans') {
+        required = ['accountId', 'amount', 'interestPct', 'matchPct'];
+        if (!target.start) missing.push('start');
+        if (!target.eligibilityAssumed) missing.push('eligibilityAssumed');
+        included = active && !!target.start && target.amount != null && target.interestPct != null && target.accountId != null;
+      } else if (group === 'vehicles') {
+        required = ['price', 'fees', 'depreciationPct'];
+        if (!target.date) missing.push('date');
+        included = active && !!target.date && target.price != null;
+      } else if (group === 'usPolicy') {
+        required = ['spouseIncomeAnnual'];
+        if (!target.start) missing.push('start');
+        if (!target.matchConfirmed) missing.push('matchConfirmed');
+        included = target.enabled && !!target.start;
       } else if (group === 'comparisons') {
         missing.push(...comparisonIssues(state, target));
         // Ready comparisons remain separate from the baseline projection.
@@ -544,6 +642,6 @@
     return { id: item.id, name: item.name, recordPresent: !!target, included,
       ready: missing.length === 0, missing: [...new Set(missing)], notes: item.notes };
   }
-  window.NWFinanceState = { defaults, normalize, schemas, accountSchema, reserveSchema, newRecord, convertLegacy,
+  window.NWFinanceState = { defaults, normalize, schemas, accountSchema, reserveSchema, usPolicySchema, newRecord, convertLegacy,
     accountDefaults, linkedRecord, allocationIssues, comparisonIssues, planningStatus };
 })();

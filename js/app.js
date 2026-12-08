@@ -954,6 +954,9 @@ function removeAccount(id) {
   accounts = accounts.filter(a => a.id !== id);
   for (const rule of financeEnsure().allocations) if (Number(rule.accountId) === id) { rule.accountId = null; rule.enabled = false; }
   for (const rule of financeEnsure().contributions) if (Number(rule.accountId) === id) { rule.accountId = null; rule.enabled = false; }
+  for (const plan of financeEnsure().savingsPlans) if (Number(plan.accountId) === id) { plan.accountId = null; plan.enabled = false; }
+  for (const vehicle of financeEnsure().vehicles) if (Number(vehicle.sourceAccountId) === id) vehicle.sourceAccountId = null;
+  for (const key of ['kAccountId', 'rothAccountId']) if (Number(financeEnsure().usPolicy[key]) === id) financeEnsure().usPolicy[key] = null;
   for (const plan of financeEnsure().planningItems) if (plan.referenceGroup === 'accounts' && Number(plan.referenceId) === id) {
     plan.referenceId = ''; plan.reviewConfirmed = false;
   }
@@ -974,6 +977,16 @@ function updateAccount(id, field, value) {
   if (field === 'withdrawTaxRate') financeEnsure().accounts[id].effectiveTaxPct = value;
   if (field === 'type' && !['taxable', 'cash'].includes(value) && !a.retireDrawAge) a.retireDrawAge = '60';
   if (field === 'type' && value !== 'cash') financeEnsure().accounts[id].protectBalance = false;
+  if (field === 'type' && value !== 'taxable') financeEnsure().accounts[id].wrapper = 'none';
+  if (field === 'type' || field === 'currency') {
+    const f = financeEnsure();
+    if (a.type !== 'cash') {
+      for (const plan of f.savingsPlans) if (Number(plan.accountId) === id) { plan.accountId = null; plan.enabled = false; }
+      for (const vehicle of f.vehicles) if (Number(vehicle.sourceAccountId) === id) vehicle.sourceAccountId = null;
+    }
+    if (a.currency !== 'USD' || a.type !== 'traditional') if (Number(f.usPolicy.kAccountId) === id) f.usPolicy.kAccountId = null;
+    if (a.currency !== 'USD' || a.type !== 'roth') if (Number(f.usPolicy.rothAccountId) === id) f.usPolicy.rothAccountId = null;
+  }
   if (field === 'type' && value !== 'taxable') {
     for (const rule of financeEnsure().allocations) if (Number(rule.accountId) === id) { rule.accountId = null; rule.enabled = false; }
   }

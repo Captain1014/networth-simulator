@@ -49,7 +49,7 @@ function financeField(path, spec, container) {
   let input;
   const key = path.at(-1);
   const references = ['scenarioId', 'endOnScenario', 'payrollSourceId', 'includedInFlowId', 'replaceRentFlowId', 'tcParentId', 'accountId',
-    'sourceAccountId', 'destinationAccountId', 'replacesFlowId', 'replacesEventId', 'sourceFlowId', 'referenceId'];
+    'sourceAccountId', 'destinationAccountId', 'replacesFlowId', 'replacesEventId', 'sourceFlowId', 'referenceId', 'kAccountId', 'rothAccountId'];
   if (references.includes(key)) {
     input = document.createElement('select');
     const none = document.createElement('option'); none.value = ''; none.textContent = L('None / not entered', '없음 / 미입력'); input.appendChild(none);
@@ -59,14 +59,17 @@ function financeField(path, spec, container) {
       const group = f.planningItems[path[1]].referenceGroup;
       choices = group === 'accounts' ? accounts.map(x => [x.id, x.name || getAccTypeLabel(x.type)]) :
         group === 'cash' ? ['USD', 'KRW'].map(x => [x, x]) :
-        ['retirement', 'benefits'].includes(group) ? [[group, group]] :
+        ['retirement', 'benefits', 'usPolicy'].includes(group) ? [[group, group]] :
         Array.isArray(f[group]) ? f[group].map(x => [x.id, x.name || x.id]) : [];
     } else if (key === 'sourceFlowId') choices = f.flows.filter(x => x.kind === 'business').map(x => [x.id, x.name || x.id]);
+    else if (key === 'kAccountId' || key === 'rothAccountId') choices = accounts
+      .filter(a => a.currency === 'USD' && a.type === (key === 'kAccountId' ? 'traditional' : 'roth')).map(a => [a.id, a.name || String(a.id)]);
     else if (['sourceAccountId', 'destinationAccountId'].includes(key)) choices = accounts
-      .filter(a => ['traditional', 'pension_kr', 'dc_kr', 'irp_kr'].includes(a.type)).map(a => [a.id, a.name || getAccTypeLabel(a.type)]);
+      .filter(a => path[0] === 'vehicles' ? a.type === 'cash' : ['traditional', 'pension_kr', 'dc_kr', 'irp_kr'].includes(a.type)).map(a => [a.id, a.name || getAccTypeLabel(a.type)]);
     else if (key === 'replacesEventId') choices = events.filter(e => e.type === 'lumpsum-in').map(e => [e.id, e.name || String(e.id)]);
     else if (key === 'replacesFlowId') choices = f.flows.filter(x => x.frequency === 'once' && !['expense', 'gross_tc'].includes(x.kind)).map(x => [x.id, x.name || x.id]);
-    else if (key === 'accountId') choices = accounts.filter(a => path[0] === 'contributions' || a.type === 'taxable').map(a => [a.id, a.name || `Account ${a.id}`]);
+    else if (key === 'accountId') choices = accounts.filter(a => path[0] === 'contributions' ||
+      (path[0] === 'savingsPlans' ? a.type === 'cash' : a.type === 'taxable')).map(a => [a.id, a.name || `Account ${a.id}`]);
     else if (['scenarioId', 'endOnScenario'].includes(key)) choices = f.scenarios.map(x => [x.id, x.name || x.id]);
     else choices = f.flows.filter(x => key === 'payrollSourceId' ? ['salary', 'gross_tc'].includes(x.kind)
       : key === 'tcParentId' ? x.kind === 'gross_tc' : x.kind === 'expense').map(x => [x.id, x.name || x.id]);
@@ -158,7 +161,7 @@ function removeFinanceRecord(group, index) {
   if (!confirm(L('Remove this record? Input changes are not an undo history; download a backup first if needed.',
     '이 항목을 삭제할까요? 필요하면 먼저 백업을 다운로드하세요.'))) return;
   if (group === 'scenarios') {
-    const referenced = [...f.flows, ...f.rsu, ...f.espp, ...f.homes, ...f.dbBenefits, ...f.allocations, ...f.contributions, ...f.comparisons].some(x => x.scenarioId === item.id || x.endOnScenario === item.id) ||
+    const referenced = [...f.flows, ...f.rsu, ...f.espp, ...f.homes, ...f.dbBenefits, ...f.allocations, ...f.contributions, ...f.comparisons, ...f.savingsPlans, ...f.vehicles, f.usPolicy].some(x => x.scenarioId === item.id || x.endOnScenario === item.id) ||
       events.some(e => e.scenarioId === item.id) || Object.values(f.accounts).some(x => x.endOnScenario === item.id);
     if (referenced) { item.enabled = false; renderFinanceForm(); renderAll(); return; }
   }
@@ -264,6 +267,7 @@ function renderFinanceForm() {
     }
   }
   const settingSchemas = {
+    usPolicy: NWFinanceState.usPolicySchema,
     retirement: {
       spendingMode: { type: 'select', choices: ['target', 'path'], label: 'Retirement spending mode / 은퇴 지출 방식' },
       targetBasis: { type: 'select', choices: ['today', 'retirement'], label: 'Monthly target purchasing-power date / 목표 구매력 기준' },
@@ -294,15 +298,24 @@ function renderFinanceForm() {
   };
   for (const [group, schema] of Object.entries(settingSchemas)) {
     const name = ({ retirement: L('Retirement assumptions', '은퇴 가정'), model: L('Simulation options', '시뮬레이션 옵션'),
-      household: L('Household assumptions', '가계 합산 가정'), benefits: L('Pension / benefits', '연금·퇴직급여 상태') })[group];
+      household: L('Household assumptions', '가계 합산 가정'), benefits: L('Pension / benefits', '연금·퇴직급여 상태'),
+      usPolicy: L('US/California tax & retirement (planning)', '미국·CA 세금 및 은퇴저축 (추정)') })[group];
     const { details, body } = financeSection(panels.advanced, name);
     details.id = 'finance-settings-' + group; details.open = previouslyOpen.has(details.id);
+    if (group === 'usPolicy') {
+      const note = document.createElement('p');
+      note.textContent = L('Uses 2026 reference rules and your future indexing assumption, not future enacted limits. Employer matches are scenarios until verified. Roth IRA is settled at year end using modeled MAGI; no automatic backdoor conversion. Spouse income is tax context only, not another cash receipt. Unknown business costs and treaty/PFIC, credits, AMT and RMD details remain provisional.',
+        '2026년 참조세법과 미래 인상 가정이며 미래 법정한도가 아닙니다. 회사 매칭은 확인 전 추정입니다. Roth IRA는 연말 추정 MAGI로 자격을 계산하며 backdoor 전환은 만들지 않습니다. 배우자 입력은 세금 계산용이며 현금수입에 추가하지 않습니다. 사업비·국제과세·PFIC·세액공제·AMT·의무인출은 미확인 범위가 있습니다.');
+      body.appendChild(note);
+    }
     for (const [key, spec] of Object.entries(schema)) financeField([group, key], spec, body);
   }
   for (const [group, schema] of Object.entries(NWFinanceState.schemas)) {
     const groupName = ({ dbBenefits: L('DB / severance benefits', 'DB형·일시금 퇴직급여'),
       allocations: L('Automatic surplus investing', '신규 잉여자금 자동 투자'),
       contributions: L('Phased monthly saving schedules', '단계별 월 고정 납입'),
+      savingsPlans: L('Term savings / conditional government grants', '만기 적금·조건부 정부 기여금'),
+      vehicles: L('Vehicle purchases and sales', '차량 구매·처분'),
       planningItems: L('Plan input review', '인생계획 입력 검토'),
       comparisons: L('Replacement revenue comparisons', '매출 대체 비교'),
       flows: L('Income & spending records', '수입·지출 항목'), scenarios: L('Life changes & switches', '이사·생활 변화'),
@@ -312,6 +325,15 @@ function renderFinanceForm() {
     details.id = 'finance-group-' + group;
     details.open = previouslyOpen.has(details.id) || group === 'flows';
     body.classList.add('finance-records');
+    if (group === 'savingsPlans' || group === 'vehicles') {
+      const note = document.createElement('p');
+      note.textContent = group === 'savingsPlans' ? L(
+        'Conditional scenario, not product approval. Monthly principal settles at month end for the entered term. Simple interest is tracked separately; grant is a percentage of actual paid principal, not an annual yield. Maturity returns principal once and pays only net interest/grant as new income. Missing eligibility gives no grant or tax exemption. Use a separate cash account; no overlapping saving instructions.',
+        '상품 가입 승인이 아닌 조건부 시나리오입니다. 입력 기간 동안 월말 원금을 납입합니다. 단리 이자는 별도 추적하며 기여금은 실제 납입 원금의 비율이지 연 수익률이 아닙니다. 만기에 원금은 한번만 반환하고 순이자·기여금만 신규 수입입니다. 자격 가정이 없으면 기여금·비과세를 적용하지 않습니다. 전용 현금계좌를 사용하며 다른 납입과 중복할 수 없습니다.') : L(
+        'Purchase transfers cash into a vehicle; fees and depreciation reduce wealth. Uses the linked cash pot first. An unfunded purchase creates no vehicle. Blank fees/depreciation remain unknown provisional inputs. A sale must be entered explicitly; no invented proceeds, financing or future replacement purchases.',
+        '구매는 현금→차량자산 이동이며 취득비·감가는 순자산을 줄입니다. 연결된 현금 준비금을 먼저 사용하며 미충당 구매는 차량을 만들지 않습니다. 빈 취득비·감가는 미확인 가정입니다. 처분일을 직접 입력해야 하며 임의 매각대금·대출·향후 교체를 만들지 않습니다.');
+      body.appendChild(note);
+    }
     if (group === 'contributions') {
       const help = document.createElement('p');
       help.textContent = L('Fixed monthly amounts in the receiving account currency, settled at eligible month ends after bills. End dates are exclusive. Deposits transfer existing cash, not spending or new income. Cash accounts can hold earmarked car/savings money. Missing inputs pause deposits. Do not also enter legacy annual contributions for the same account.',
