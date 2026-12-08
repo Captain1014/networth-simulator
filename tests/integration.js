@@ -119,7 +119,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       near(pN('investAsset'), 1000, 'Manual rate recovers offline calculation');
       assert(!document.getElementById('resultsRegion').hidden, 'Manual rate restores results');
     } else {
-      equal(document.querySelectorAll('#tblHead th').length, 7, 'Startup shows compact seven-column results');
+      equal(document.querySelectorAll('#tblHead th').length, 10, 'Startup separates income, valuation, withdrawals and cash in ten columns');
       const fx = { base: 'USD', quote: 'KRW', rate: 1250, date: new Date().toISOString().slice(0, 10), source: 'Frankfurter', fetchedAt: new Date().toISOString() };
       W.state.fx = fx;
       near(NWCore.toUSD('1,250,000', 'KRW', fx), 1000, 'KRW converts to USD');

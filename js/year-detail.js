@@ -60,7 +60,10 @@ function annualDetailData(rows, year, state) {
     row.debtPayments + row.employeeContributions + row.autoInvested + row.esppDeductions;
   const assetChange = row.netWorth - opening.netWorth - row.income + row.paidExpense -
     row.nonCashCompensation + row.debtInterest + withdrawalTax;
-  return { row, previous, meta, opening, entries, complete, income, expense, assetMoves,
+  const display = financeAnnualDisplay(row, state);
+  const valuationAdjustment = assetChange - display.namedCashInterest - display.dividends -
+    (display.marketChange ?? 0) - (row.otherAssetValuation || 0);
+  return { row, previous, meta, opening, entries, complete, income, expense, assetMoves, display, valuationAdjustment,
     incomeRemainder: row.income - sum(income), expenseRemainder: row.expense - sum(expense),
     withdrawalTax, assetCash, assetCashAdjustment: assetCash - sum(assetMoves), assetChange,
     autoEntries: entries.filter(e => e.kind === 'automatic-investment'),
@@ -97,7 +100,7 @@ function openYearDetail(year) {
   closeYearDetail();
   const state = captureState(), data = annualDetailData(UI.rows, year, state);
   if (!data) return;
-  const { row, opening } = data;
+  const { row, opening, display } = data;
   const money = value => value == null ? L('Unknown', '미확인') :
     nativeMoney(NWCore.fromUSD(Math.abs(value) < 1e-8 ? 0 : value, state.displayCurrency, state.fx), state.displayCurrency);
   const native = (value, currency) => nativeMoney(NWCore.fromUSD(value, currency || state.displayCurrency, state.fx), currency || state.displayCurrency);
@@ -127,12 +130,16 @@ function openYearDetail(year) {
     '날짜별 원장이 없거나 표시 한도에 도달했습니다. 연간 합계는 있지만 불완전한 항목별 원장을 추측해서 채우지 않습니다.'), 'year-detail-warning');
   const metrics = node('div', 'year-detail-metrics');
   for (const [key, label, value] of [
-    ['income', L('Cash income', '현금 수입'), row.income], ['expense', L('Spending needs', '필요 지출'), row.expense],
+    ['income', L('Cash income / interest / dividends', '현금수입·이자·배당'), display.cashIncome],
+    ['marketChange', L('Investment price change', '투자 평가손익'), display.marketChange],
+    ['expense', L('Spending needs', '필요 지출'), row.expense],
     ['investment', L('Personal saving / investment deposits', '본인 저축·투자 납입'), row.autoInvested + row.employeeContributions],
+    ['withdrawals', L('Net account withdrawals', '계좌 인출 (세후)'), display.netWithdrawals],
     ['netWorth', L('Ending net worth', '연말 총순자산'), row.netWorth],
   ]) {
     const card = node('button', 'year-detail-metric'); card.type = 'button'; card.dataset.metric = key;
-    const target = { income: 'yearIncome', expense: 'yearExpenses', investment: 'yearInvestments', netWorth: 'yearWealthBridge' }[key];
+    const target = { income: 'yearIncome', marketChange: 'yearReturns', withdrawals: 'yearReturns',
+      expense: 'yearExpenses', investment: 'yearInvestments', netWorth: 'yearWealthBridge' }[key];
     card.setAttribute('aria-controls', target);
     card.setAttribute('aria-label', label + ' · ' + L('explain this amount', '계산 설명으로 이동'));
     card.addEventListener('click', () => document.getElementById(target).scrollIntoView({ block: 'start' }));
@@ -215,10 +222,19 @@ function openYearDetail(year) {
           '사업비 또는 세금이 미확인입니다. 현재 현금수입에 미공제 매출이 포함될 수 있으며 확정 순이익이 아닙니다.'), 'year-detail-warning');
       payments(card, list); income.appendChild(card);
     }
-    if (Math.abs(data.incomeRemainder) > 1e-6) amountLine(income,
-      L('Other modeled cash income / adjustments (such as bank interest)', '기타 모델 현금수입·조정 (예: 예금 이자)'), data.incomeRemainder);
+    if (Math.abs(row.bankInterestNet || 0) > 1e-8) amountLine(income,
+      L('Main bank-bucket interest after modeled tax', '주 예금 이자 (추정 세후)'), row.bankInterestNet);
+    const other = data.incomeRemainder - (row.bankInterestNet || 0);
+    if (Math.abs(other) > 1e-6) amountLine(income,
+      L('Other modeled main-bucket cash income / adjustments', '기타 주 현금수입·조정'), other);
   }
-  amountLine(income, L('Total cash income', '현금수입 합계'), row.income, 'income-total');
+  if (Math.abs(display.namedCashInterest) > 1e-8) amountLine(income,
+    L('Interest retained in named cash accounts', '목적자금 등 현금계좌에 남은 이자'), display.namedCashInterest);
+  if (Math.abs(display.dividends) > 1e-8) amountLine(income,
+    L('Net dividends reinvested in brokerage accounts', '일반 투자계좌에서 재투자한 세후 배당'), display.dividends);
+  amountLine(income, L('Total cash income including retained interest/dividends', '현금수입 합계 (계좌 내 이자·배당 포함)'), display.cashIncome, 'income-total');
+  text(income, L('Retained interest and reinvested dividends are already in account balances, not another asset deposit. Unrealized price changes and withdrawal principal are not added as cash income.',
+    '계좌 내 이자·재투자 배당은 이미 해당 잔액에 포함돼 있으므로 자산에 다시 더하지 않습니다. 미실현 평가손익과 인출 원금은 현금수입에 합치지 않습니다.'));
   if (row.usTax) {
     const tax = node('article', 'year-source-card'); tax.id = 'yearUsTax';
     tax.appendChild(node('h4', '', L('US/California estimated tax and saving', '미국·CA 세금과 은퇴저축 추정')));
@@ -227,6 +243,7 @@ function openYearDetail(year) {
       ['payroll', L('Employee Social Security / Medicare', '근로자 Social Security·Medicare')],
       ['seTax', L('Self-employment tax', '사업소득 사회보장세')], ['additionalMedicare', L('Additional Medicare', '추가 Medicare')],
       ['sdi', L('CA disability insurance', 'CA 장애보험 공제')], ['niit', L('Net investment income tax', '순투자소득세')],
+      ['agi', L('Modeled adjusted gross income (not cash receipts)', '추정 AGI 과세기준 소득 (현금수입과 다름)')],
       ['deferrals', L('Pre-tax 401(k) principal (not tax)', '세전401(k) 납입 원금 (세금 아님)')],
       ['employer', L('Employer match (assumed, not bank income)', '회사 매칭 (가정·은행수입 아님)')],
       ['roth', L('Year-end eligible Roth IRA deposit', '연말 자격 내 Roth IRA 납입')],
@@ -235,7 +252,16 @@ function openYearDetail(year) {
       '2026년 참조세법과 미래 한도 인상 가정입니다. 연간 누계 세액 추정이며 실제 급여 원천징수·세무신고 계산이 아닙니다. 배우자 소득·국제과세·PFIC·항목별공제·세액공제·AMT·의무인출은 미확인 범위가 있습니다. 현금수입은 별도 표시한 본인 납입 차감 전 금액입니다.'));
     income.appendChild(tax);
   }
-  const expense = section('yearExpenses', L('2. What spending was included?', '2. 어떤 지출을 반영했나요?'));
+  const returns = section('yearReturns', L('2. Price changes, realized gains and withdrawals', '2. 평가손익·실현손익·계좌 인출'));
+  amountLine(returns, L('Investment price change already in account values', '계좌 가치에 반영된 투자 평가손익'), display.marketChange, 'market-change');
+  amountLine(returns, L('Gross account withdrawals', '계좌 총인출액'), display.grossWithdrawals, 'withdrawals-gross');
+  amountLine(returns, L('Withdrawal tax withheld', '인출 시 추정 세금'), -display.withdrawalTax, 'withdrawals-tax');
+  amountLine(returns, L('Net withdrawals used to fund obligations', '필요자금 충당에 사용한 세후 인출액'), display.netWithdrawals, 'withdrawals-net');
+  amountLine(returns, L('Modeled basis of brokerage shares sold', '일반투자 매도분의 모델 취득원가'), display.basisSold, 'basis-sold');
+  amountLine(returns, L('Realized brokerage gain/loss (tax basis, not extra wealth)', '일반투자 실현손익 (과세 근거·신규 자산 아님)'), display.realizedGain, 'realized-gain');
+  text(returns, L('Selling changes an owned asset into spending funds. The full sale proceeds are not new income. Realized gain is the sale price minus modeled basis and is not added again on top of price changes. Basis/gain lines cover brokerage sales, not the whole of a retirement distribution. Unknown opening basis and tax treatment remain provisional.',
+    '매도는 기존 자산을 필요한 자금으로 바꾸는 일이며 매도대금 전체가 신규 수입은 아닙니다. 실현손익은 매도액−모델 원가이며 이미 반영한 평가변동 위에 다시 더하지 않습니다. 원가·실현손익은 일반 투자계좌 매도분만이며 연금 인출 전체와 다릅니다. 초기 취득원가·과세 미확인 시 잠정값입니다.'));
+  const expense = section('yearExpenses', L('3. What spending was included?', '3. 어떤 지출을 반영했나요?'));
   if (data.complete) {
     for (const group of data.expense) {
       const card = node('article', 'year-source-card'); card.appendChild(node('h4', '', annualEntryLabel(group.label)));
@@ -254,7 +280,7 @@ function openYearDetail(year) {
   amountLine(expense, L('Total spending needs', '필요 지출 합계'), row.expense, 'expense-total');
   text(expense, L('Payroll deductions and business costs already deducted from income are not added as spending again. Deposits and investment transfers are separate below.',
     '수입에서 이미 뺀 급여 공제·사업비를 지출로 다시 더하지 않습니다. 보증금과 투자 이체는 아래에 따로 표시합니다.'));
-  const investments = section('yearInvestments', L('3. Investments and asset transfers', '3. 투자와 자산 이동'));
+  const investments = section('yearInvestments', L('4. Investments and asset transfers', '4. 투자와 자산 이동'));
   amountLine(investments, L('Personal account deposits', '기존 본인 계좌 납입'), row.employeeContributions);
   amountLine(investments, L('Automatic brokerage investment', '자동 투자'), row.autoInvested, 'auto-total');
   amountLine(investments, L('Employer deposits (not taken from bank cash)', '회사 납입 (내 은행현금에서 빠지지 않음)'), row.employerContributions);
@@ -292,9 +318,9 @@ function openYearDetail(year) {
     amountLine(el, L('Ending balance', '연말 잔액'), ending, 'ending');
     text(el, note); return el;
   }
-  equation('yearCashBridge', L('4. How did bank cash change?', '4. 은행 현금은 어떻게 변했나요?'), [
+  equation('yearCashBridge', L('5. How did main bank cash change?', '5. 주 현금은 어떻게 변했나요?'), [
     ['opening-cash', L('Opening bank cash', '연초 은행 현금'), opening.cash],
-    ['cash-income', L('+ cash income', '+ 현금수입'), row.income],
+    ['cash-income', L('+ main-bucket cash income', '+ 주 현금수입 (계좌 내 유지분 제외)'), row.income],
     ['cash-spending', L('− funded spending', '− 충당한 지출'), -row.paidExpense],
     ['cash-debt', L('− loan payments', '− 부채 상환'), -row.debtPayments],
     ['cash-personal', L('− personal deposits', '− 본인 계좌 납입'), -row.employeeContributions],
@@ -303,15 +329,16 @@ function openYearDetail(year) {
     ['cash-assets', L('± asset funding / transfers and other adjustments', '± 보증금·계좌인출 등 자산 이동·기타 조정'), data.assetCash],
   ], row.invest, L('This is the main bank-cash buckets only. Named cash saving pots, brokerage and retirement accounts are shown separately in account balances.',
     '주 현금 통화 버킷의 연결식입니다. 이름 붙인 목적자금·적금 현금계좌와 일반 투자·은퇴계좌는 계좌별 잔액에 따로 표시합니다.'));
-  const wealth = equation('yearWealthBridge', L('5. How did net worth change?', '5. 총순자산은 어떻게 변했나요?'), [
+  const wealth = equation('yearWealthBridge', L('6. How did net worth change?', '6. 총순자산은 어떻게 변했나요?'), [
     ['opening-wealth', L('Opening net worth', '연초 총순자산'), opening.netWorth],
-    ['wealth-income', L('+ cash income', '+ 현금수입'), row.income],
+    ['wealth-income', L('+ cash income including retained interest/dividends', '+ 현금수입·계좌 내 이자·배당'), display.cashIncome],
     ['wealth-spending', L('− funded spending', '− 충당한 지출'), -row.paidExpense],
     ['wealth-compensation', L('+ employer deposits / equity benefits', '+ 회사 납입·주식보상 등'), row.nonCashCompensation],
     ['wealth-interest', L('− debt interest', '− 부채 이자'), -row.debtInterest],
     ['wealth-withdrawal-tax', L('− withdrawal taxes', '− 인출 공제'), -data.withdrawalTax],
-    ['wealth-change', row.shortfall > 1e-7 ? L('± valuation / unfunded-model adjustments', '± 평가·미지급 등의 모델 조정') :
-      L('± investment / asset value change', '± 투자·자산 평가변동'), data.assetChange],
+    ['wealth-change', L('± investment price change', '± 투자 평가손익'), display.marketChange],
+    ['wealth-other-values', L('± property / vehicle valuation', '± 주택·차량 평가변동'), row.otherAssetValuation || 0],
+    ['wealth-adjustments', L('± other reconciliation / unfunded-model adjustments', '± 기타 연결·미지급 모델 조정'), data.valuationAdjustment],
   ], row.netWorth, L('Value change is reconciled from opening/ending balances and the modeled flows; it is not a separate income deposit. Investment transfers are not subtracted again. Unfunded years need review.',
     '평가변동은 연초·연말 잔액과 모델 자금흐름에서 구한 변동이며 별도 현금 입금이 아닙니다. 투자 이체를 순자산에서 다시 빼지 않습니다. 자금 부족 연도는 추가 검토가 필요합니다.'));
   const composition = node('details', 'year-payments');
@@ -332,9 +359,11 @@ function openYearDetail(year) {
     [L('Less outstanding debt', '부채 차감'), -row.debtRemain]]) if (value) amountLine(composition, label, value);
   amountLine(composition, L('Net worth (gross asset balances minus debt)', '총순자산 (세전 자산잔액−부채)'), row.netWorth);
   wealth.appendChild(composition);
-  const available = section('yearAvailable', L('6. What can I actually access?', '6. 그중 사용할 수 있는 자금은?'));
-  amountLine(available, L('Bank cash', '은행 현금'), row.invest);
-  amountLine(available, L('Accessible accounts after assumed withdrawal taxes', '추정 인출 공제 후 접근 가능한 계좌'), row.totalLiquid - row.invest);
+  const available = section('yearAvailable', L('7. What can I actually access?', '7. 그중 사용할 수 있는 자금은?'));
+  amountLine(available, L('Main bank-cash buckets', '주 현금 버킷'), row.invest);
+  amountLine(available, L('Other accessible named cash accounts', '접근 가능한 다른 현금계좌'), display.namedCashBalance);
+  amountLine(available, L('Total accessible cash (locked term savings excluded)', '현금 잔액 합계 (만기 전 적금 제외)'), display.cashBalance);
+  amountLine(available, L('Other accessible accounts after assumed withdrawal taxes', '추정 인출 공제 후 접근 가능한 다른 계좌'), row.totalLiquid - display.cashBalance);
   amountLine(available, L('Estimated available funds, before reserves', '비상금 목표 차감 전 예상 가용자금'), row.totalLiquid, 'available-total');
   amountLine(available, L('Restricted accounts (retirement / term savings, gross)', '접근 제한 계좌 (연금·만기적금, 세전)'), row.lockedRetirement);
   amountLine(available, L('Refundable rental deposit', '반환받을 임대보증금'), row.rentalDepositAsset);

@@ -28,6 +28,9 @@
       employeeContributions: 0, employerContributions: 0, esppDeductions: 0,
       debtPayments: 0, debtInterest: 0, transfers: 0, withdrawals: 0,
       shortfall: 0, skippedContributions: 0, dbBenefitCash: 0, dbBenefitTransfers: 0,
+      marketPriceChange: 0, namedCashInterestNet: 0, retainedDividendsNet: 0,
+      bankInterestGross: 0, bankInterestNet: 0, otherAssetValuation: 0,
+      realizedBrokerageGain: 0, brokerageBasisSold: 0,
       autoInvested: 0, events: [], accSnapshot: [],
     };
   }
@@ -174,6 +177,12 @@
     }
     function settleWithdrawal(a, needed) {
       const result = quoteWithdrawal(a, needed);
+      if (a.model === 'brokerage') {
+        result.basisSold = a.costBasis - result.costBasis;
+        result.realizedGain = result.gross - result.basisSold;
+        row.brokerageBasisSold += result.basisSold;
+        row.realizedBrokerageGain += result.realizedGain;
+      }
       if (result.usChanges) recognizeUS(result.usChanges);
       a.isaExemptionUsed = (a.isaExemptionUsed || 0) + (result.isaExemptionUsed || 0);
       return result;
@@ -265,7 +274,8 @@
           row.grossIncome += result.ordinaryIncome || 0;
           monthlyWithdrawals += result.gross;
           left -= result.net;
-          log('withdrawal', a.name || String(a.id), result.gross, { net: result.net, tax: result.tax, accountId: a.id });
+          log('withdrawal', a.name || String(a.id), result.gross, { net: result.net, tax: result.tax, accountId: a.id,
+            basisSold: result.basisSold ?? null, realizedGain: result.realizedGain ?? null });
         }
       }
       left = Math.max(0, left);
@@ -855,6 +865,7 @@
           result.tax += tax; result.netIncome -= tax; result.balance -= tax;
         }
         cash[c].balance = result.balance;
+        row.bankInterestGross += result.grossIncome; row.bankInterestNet += result.netIncome;
         row.taxes += result.tax; row.investmentIncome += result.grossIncome;
         row.income += result.netIncome; row.grossIncome += result.grossIncome;
         monthlyIncome += result.netIncome;
@@ -890,6 +901,9 @@
           result.tax += tax; result.netIncome -= tax; result.balance -= tax; result.costBasis -= tax;
         }
         a.balance = result.balance; a.costBasis = result.costBasis;
+        row.marketPriceChange += result.appreciation;
+        if (a.model === 'cash') row.namedCashInterestNet += result.netIncome;
+        else if (growModel === 'brokerage') row.retainedDividendsNet += result.netIncome;
         row.taxes += result.tax; row.investmentIncome += result.grossIncome;
         row.grossIncome += result.grossIncome;
       }
@@ -898,8 +912,16 @@
         const interest = loan.balance * (NWCore.growthFactor(loan.rate, segment.fraction) - 1);
         loan.balance += interest; row.debtInterest += interest;
       }
-      for (const home of homes) home.value *= NWCore.growthFactor(pct(home.appreciationPct), segment.fraction);
-      for (const vehicle of vehicles) vehicle.value *= NWCore.growthFactor(-vehicle.depreciation, segment.fraction);
+      for (const home of homes) {
+        const before = home.value;
+        home.value *= NWCore.growthFactor(pct(home.appreciationPct), segment.fraction);
+        row.otherAssetValuation += home.value - before;
+      }
+      for (const vehicle of vehicles) {
+        const before = vehicle.value;
+        vehicle.value *= NWCore.growthFactor(-vehicle.depreciation, segment.fraction);
+        row.otherAssetValuation += vehicle.value - before;
+      }
       accumulate(segment);
       monthlyFraction += segment.monthFraction; monthlyYearFraction += segment.fraction;
       if (segment.monthEnd) closeMonth(segment);
@@ -958,10 +980,20 @@
     const random = rng(options.seed ?? m.f.model.seed);
     const values = [];
     let first = null, successCount = 0, provisional = false;
+    const failureCounts = new Map();
+    let bridgeFailureCount = 0;
     for (let i = 0; i < runs; i++) {
       const result = simulate(m, { ...options, random, recordJournal: false, recordMonthly: false });
       first ||= result;
       if (result.meta.success) successCount++;
+      else {
+        const gap = result.rows.find(r => r.shortfall >= EPS);
+        if (gap) {
+          failureCounts.set(gap.year, { year: gap.year, age: gap.age,
+            paths: (failureCounts.get(gap.year)?.paths || 0) + 1 });
+          if (gap.periodStart >= result.meta.bridge.start && gap.periodStart < result.meta.bridge.end) bridgeFailureCount++;
+        }
+      }
       provisional ||= result.meta.provisional;
       result.rows.forEach((r, j) => { if (!values[j]) values[j] = []; values[j].push(r.netWorth); });
     }
@@ -973,6 +1005,7 @@
       p10: percentile(.1), p50: percentile(.5), p90: percentile(.9),
       labels: first.rows.map(r => `${r.year} · ${r.age}`), successRate: successCount / runs,
       successCount, depletedCount: runs - successCount, runs, seed: String(options.seed ?? m.f.model.seed),
+      firstShortfallCounts: [...failureCounts.values()].sort((a, b) => a.year - b.year), bridgeFailureCount,
       provisional, warnings: first.meta.warnings,
       pathsIdentical: values.every(column => column[0] === column[column.length - 1]),
       metric: 'net worth; success requires every dated cash need funded',

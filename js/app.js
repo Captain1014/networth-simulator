@@ -884,6 +884,19 @@ function setChartMode(mode) {
 }
 
 function updateMcSuccessLabel() {
+  const meaning = document.getElementById('mcMeaning');
+  if (meaning) {
+    meaning.hidden = chartMode !== 'montecarlo';
+    meaning.textContent = L(
+      'Monte Carlo bands are yearly percentiles, not a single life path or a guaranteed bankruptcy date. The table and summary cards remain the fixed-return preview. A failed path means a dated need was not funded, even if vehicles or locked assets remain. This is conditional on the model, not a verified real-world probability.',
+      'MC 그래프는 연도별 분위수이며 한 사람의 경로나 확정 파산 시점이 아닙니다. 아래 표·요약 카드는 고정수익률 기준입니다. 실패는 차량·잠긴 자산이 남아도 날짜별 필요자금을 충당하지 못한 경로를 뜻하며, 실제 파산 확률을 검증한 수치는 아닙니다.');
+    if (mcResult?.firstShortfallCounts?.length) {
+      const list = mcResult.firstShortfallCounts;
+      meaning.textContent += ` ${L('First-shortfall age range', '최초 부족 발생 나이 범위')}: ${list[0].age}–${list.at(-1).age}.`;
+      if (mcResult.bridgeFailureCount > 0) meaning.textContent +=
+        ` ${L('Paths failing during the retirement-access bridge', '은퇴계좌 접근 전 브리지에서 부족한 경로')}: ${mcResult.bridgeFailureCount}.`;
+    }
+  }
   var el = document.getElementById('mcSuccessRate');
   if (!el) return;
   if (chartMode === 'montecarlo' && mcResult != null) {
