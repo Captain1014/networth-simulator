@@ -119,6 +119,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       near(pN('investAsset'), 1000, 'Manual rate recovers offline calculation');
       assert(!document.getElementById('resultsRegion').hidden, 'Manual rate restores results');
     } else {
+      equal(document.querySelectorAll('#tblHead th').length, 7, 'Startup shows compact seven-column results');
       const fx = { base: 'USD', quote: 'KRW', rate: 1250, date: new Date().toISOString().slice(0, 10), source: 'Frankfurter', fetchedAt: new Date().toISOString() };
       W.state.fx = fx;
       near(NWCore.toUSD('1,250,000', 'KRW', fx), 1000, 'KRW converts to USD');
@@ -200,6 +201,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       await runEventDateTests({ assert, equal, near, throws });
       runEventCurrencyTests({ assert, equal, near });
       await runFinanceUiTests({ assert, equal, near });
+      await runPresentationTests({ assert, equal, near });
 
       const s = NWCore.emptyState();
       s.projectionStartDate = '2030-01-01'; // Analytic full-year contribution/currency fixture.
@@ -214,7 +216,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const before = JSON.stringify(getStateForExport().money);
       setDisplayCurrency('KRW');
       near(chartInst.data.datasets[0].data[0], 2750000, 'KRW toggle converts actual dataset');
-      equal(document.querySelector('#tblBody tr td:nth-child(3)').textContent, fmt(200), 'Yearly table uses same KRW conversion');
+      equal(document.querySelector('#tblBody tr [data-column="income"]').textContent, fmt(200), 'Yearly table uses same KRW conversion');
       assert(document.getElementById('sumNW').textContent === fmt(2000), 'Summary uses selected display currency');
       setDisplayCurrency('USD');
       equal(JSON.stringify(getStateForExport().money), before, 'Toggle never mutates original money');

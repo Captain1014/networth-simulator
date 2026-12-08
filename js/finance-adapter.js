@@ -44,7 +44,7 @@ function financeMonteCarloAsync(state) {
   if (typeof Worker === 'undefined') return Promise.resolve(NWFinanceEngine.monteCarlo(state));
   return new Promise((resolve, reject) => {
     const script = document.querySelector('script[src*="finance-adapter.js"]');
-    const url = new URL('finance-worker.js?v=20261125-4', script.src);
+    const url = new URL('finance-worker.js?v=20261207-1', script.src);
     const worker = new Worker(url);
     const timeout = setTimeout(() => { worker.terminate(); reject(new Error('simulation-timeout')); }, 180000);
     worker.onmessage = event => {
@@ -77,8 +77,9 @@ function renderFinanceSummary(rows) {
   financeText('sumNW', fmt(initial.netWorth));
   document.getElementById('sumNW').className = initial.netWorth >= 0 ? 'val co' : 'val cr';
   financeText('subNW', `${L('Cash', '현금')} ${fmt(initial.cash)} · ${L('Accounts', '계좌')} ${fmt(initial.accountTotal)} · ${L('Deposit', '보증금')} ${fmt(initial.deposit)}`);
-  financeText('sumDebt', fmt(initial.debt));
-  financeText('subDebt', L('All modeled liabilities', '모델의 전체 부채'));
+  // Retain legacy element IDs, but this summary card now emphasizes liquidity.
+  financeText('sumDebt', fmt(initial.available));
+  financeText('subDebt', L('Excludes deposits and locked retirement', '보증금·잠긴 은퇴자산 제외'));
   const retirement = rows.find(r => r.age === pN('retireAge'));
   financeText('sumRetire', retirement ? fmt(retirement.netWorth) : '—');
   financeText('subRetire', retirement ? `${L('Available', '사용 가능')} ${fmt(retirement.totalLiquid)} · ${L('Locked', '잠김')} ${fmt(retirement.lockedRetirement)}` : '');
@@ -91,6 +92,48 @@ function renderFinanceSummary(rows) {
   financeText('subSave', `${rows[0].periodStart} – ${rows[0].periodEnd}`);
 }
 function renderFinanceTable(rows) {
+  UI.rows = rows;
+  const table = document.getElementById('tblHead').closest('table');
+  table.classList.toggle('summary-table', !UI.tableDetails);
+  table.setAttribute('aria-describedby', 'yearlyTableHelp');
+  financeText('yearlyTableHelp', UI.tableDetails
+    ? L('Calculation breakdown. Columns include subtotals and transfers; do not add them together.',
+      '계산 상세입니다. 부분합과 자금 이동이 섞여 있으므로 열을 서로 더하지 마세요.')
+    : L('Annual estimates. Available funds exclude locked assets, before cash reserve targets. Investments show personal deposits + automatic transfers; full breakdown is optional.',
+      '연도별 추정입니다. 가용자금은 잠긴 자산 제외·비상금 목표 차감 전 금액입니다. 투자 납입은 본인 계좌 납입과 자동투자의 합계이며 세부 계산은 선택해서 볼 수 있습니다.'));
+  if (UI.tableDetails) { renderFinanceDetailTable(rows); return; }
+  const header = document.getElementById('tblHead'), body = document.getElementById('tblBody');
+  header.replaceChildren(); body.replaceChildren();
+  const columns = [
+    ['year', L('Year / age', '연도 / 나이'), r => yearAgeLabel(r)],
+    ['income', L('Cash income (est.)', '예상 현금수입'), r => financeValue(r.income)],
+    ['expense', L('Spending needs', '생활비·목돈 지출'), r => financeValue(r.expense)],
+    ['investment', L('Invested', '투자 납입'), r => financeValue(r.employeeContributions + r.autoInvested)],
+    ['available', L('Available funds (est.)', '예상 가용자금'), r => financeValue(r.totalLiquid)],
+    ['netWorth', L('Net worth', '총순자산'), r => financeValue(r.netWorth)],
+    ['shortfall', L('Funding gap', '부족액'), r => r.shortfall > 1e-7 ? financeValue(r.shortfall) : '—'],
+  ];
+  const heading = document.createElement('tr');
+  for (const [key, label] of columns) {
+    const cell = document.createElement('th'); cell.scope = 'col'; cell.dataset.column = key;
+    cell.textContent = label; heading.appendChild(cell);
+  }
+  header.appendChild(heading);
+  const showOnly = document.getElementById('showRetireOnly').checked;
+  for (const row of rows.filter(r => !showOnly || r.isRetired)) {
+    const line = document.createElement('tr');
+    if (row.age === pN('retireAge')) line.classList.add('hl');
+    if (row.shortfall > 1e-7) line.classList.add('funding-gap-row');
+    for (const [key, , value] of columns) {
+      const cell = document.createElement('td'); cell.dataset.column = key; cell.textContent = value(row);
+      if (key === 'year') cell.title = `${row.periodStart} – ${row.periodEnd}`;
+      if (key === 'shortfall' && row.shortfall > 1e-7 || key === 'netWorth' && row.netWorth < 0) cell.className = 'neg';
+      line.appendChild(cell);
+    }
+    body.appendChild(line);
+  }
+}
+function renderFinanceDetailTable(rows) {
   const header = document.getElementById('tblHead'), body = document.getElementById('tblBody');
   header.replaceChildren(); body.replaceChildren();
   const accountIds = rows[0]?.accSnapshot.map(a => a.id) || [];
@@ -155,7 +198,33 @@ function renderFinanceTarget(rows) {
     panel = document.createElement('section'); panel.id = 'financeReport'; panel.className = 'finance-report';
     document.getElementById('housingTableWrap').after(panel);
   }
+  const openSections = new Set([...panel.querySelectorAll('details[open][id]')].map(el => el.id));
   panel.replaceChildren();
+  const outer = panel;
+  const status = document.createElement('div'); status.id = 'financeProjectionStatus'; status.className = 'projection-status';
+  const statusText = document.createElement('p');
+  const firstGap = rows.find(r => r.shortfall > 1e-7);
+  status.classList.toggle('has-funding-gap', !!firstGap);
+  statusText.textContent = firstGap
+    ? `${L('Funding gap from', '자금 부족 시작')} ${firstGap.year} · ${financeValue(firstGap.shortfall)}` +
+      (rows.financeMeta.provisional ? L(' · estimated inputs', ' · 추정 가정 포함') : '')
+    : rows.financeMeta.provisional
+      ? L('Estimated results — some costs or tax assumptions still need review.', '추정 결과입니다. 미입력 비용과 세금 가정을 확인하세요.')
+      : L('All modeled spending is funded. Future results are not guaranteed.', '모델에 입력된 지출은 충당됩니다. 미래 결과를 보장하지는 않습니다.');
+  const inspect = document.createElement('button'); inspect.type = 'button';
+  inspect.textContent = L('Review assumptions', '계산 가정 확인');
+  inspect.setAttribute('aria-controls', 'financeCalculationDetails');
+  inspect.addEventListener('click', () => {
+    const details = document.getElementById('financeCalculationDetails'); details.open = true;
+    const warnings = details.querySelector('.finance-warnings');
+    if (warnings) warnings.open = true;
+    details.scrollIntoView({ block: 'nearest' });
+  });
+  status.append(statusText, inspect); outer.appendChild(status);
+  const details = document.createElement('details'); details.id = 'financeCalculationDetails';
+  const detailsTitle = document.createElement('summary');
+  detailsTitle.textContent = L('Assets, assumptions & calculation details', '자산 구성·가정·계산 상세');
+  details.appendChild(detailsTitle); outer.appendChild(details); panel = details;
   const heading = document.createElement('h3'); heading.textContent = L('Liquidity, assumptions and bridge', '유동성·가정·브리지'); panel.appendChild(heading);
   const desc = document.createElement('p'); desc.textContent = L(
     'Net worth includes refundable deposits and locked assets; available funds do not. Tax estimates use your effective-rate assumptions. Unfunded dated needs fail the projection even when net worth is positive.',
@@ -172,6 +241,8 @@ function renderFinanceTarget(rows) {
     [L('Available after full protection targets', '전체 보호 목표 차감 후 가용자금'), initial.freeAvailable],
     [L('Deposits / real assets', '보증금·실물자산'), initial.deposit + initial.realAssets],
     [L('Locked retirement (gross)', '잠긴 은퇴자산 (세전)'), initial.locked],
+    [L('Modeled debt', '모델의 부채'), initial.debt],
+    [L('First-period cash surplus', '첫 기간 현금 잉여'), rows[0].savings],
   ]) {
     const p = document.createElement('p'); p.textContent = `${label}: ${financeValue(value)}`; liquidity.appendChild(p);
   }
@@ -185,7 +256,7 @@ function renderFinanceTarget(rows) {
     : L('No delayed-access retirement bridge interval is configured.', '인출 시점이 늦은 은퇴계좌의 브리지 구간이 설정되지 않았습니다.');
   panel.appendChild(b);
   if (rows.financeMeta.provisional) {
-    const box = document.createElement('details'); box.className = 'finance-warnings';
+    const box = document.createElement('details'); box.className = 'finance-warnings'; box.id = 'financeWarnings';
     const title = document.createElement('summary'); title.textContent = L('Provisional results — review assumptions', '잠정 결과 — 가정을 확인하세요') + ` (${rows.financeMeta.warnings.length})`;
     const list = document.createElement('ul');
     for (const warning of rows.financeMeta.warnings) { const li = document.createElement('li'); li.textContent = warning; list.appendChild(li); }
@@ -193,6 +264,7 @@ function renderFinanceTarget(rows) {
   }
   if (fi.partial.length) {
     const details = document.createElement('details'); const title = document.createElement('summary'); title.textContent = L('Partial FI goal', '부분적 경제적 자유 목표');
+    details.id = 'financePartialFI';
     details.appendChild(title);
     for (const p of fi.partial) {
       const item = document.createElement('p');
@@ -218,6 +290,7 @@ function renderFinanceTarget(rows) {
     panel.appendChild(review);
   }
   const audit = document.createElement('details'), auditTitle = document.createElement('summary');
+  audit.id = 'financeLedger';
   auditTitle.textContent = L('Dated ledger (first 150 entries)', '날짜별 원장 (처음 150개)');
   audit.appendChild(auditTitle);
   const list = document.createElement('ol');
@@ -227,6 +300,7 @@ function renderFinanceTarget(rows) {
     list.appendChild(item);
   }
   audit.appendChild(list); panel.appendChild(audit);
+  for (const section of outer.querySelectorAll('details[id]')) section.open = openSections.has(section.id);
 }
 function financeExportTable(rows, onlyRetired) {
   const list = rows.filter(r => !onlyRetired || r.isRetired);
@@ -298,12 +372,16 @@ function financeCompareHousing() {
 }
 function financeTimelineItems() {
   const f = financeEnsure();
-  const result = events.filter(e => !(f.useDetailedFlows && ['income', 'expense', 'income-add', 'expense-add'].includes(e.type))).map(e => ({ ...e }));
+  const result = events.filter(e => !(f.useDetailedFlows && ['income', 'expense', 'income-add', 'expense-add'].includes(e.type)))
+    .map(e => ({ ...e, timelineKind: ['income', 'expense', 'income-add', 'expense-add'].includes(e.type) ? 'schedule' : 'event',
+      frequency: ['income', 'expense', 'income-add', 'expense-add'].includes(e.type) ? 'annual_rate' : undefined }));
   if (f.useDetailedFlows) for (const flow of f.flows) {
     if (!flow.start) continue;
     result.push({ id: flow.id, date: flow.start, type: flow.kind === 'expense' ? 'expense' : 'income',
-      value: flow.amount ?? '', currency: flow.currency, name: `${flow.name} · ${flow.frequency}`,
-      financeRef: flow.id, status: flow.status, enabled: flow.enabled });
+      value: flow.amount ?? '', currency: flow.currency, name: flow.name,
+      financeRef: flow.id, status: flow.status, enabled: flow.enabled, scenarioId: flow.scenarioId,
+      timelineKind: flow.frequency === 'once' ? 'event' : 'schedule', frequency: flow.frequency,
+      amountBasis: flow.taxTreatment, endDate: flow.end || '' });
   }
   for (const grant of f.rsu) for (const vest of grant.schedule) result.push({
     id: `${grant.id}-${vest.date}`, date: vest.date, type: 'income', value: vest.amount ?? (vest.shares ?? 0) * (vest.price ?? 0),
@@ -315,6 +393,10 @@ function financeTimelineItems() {
     id: benefit.id, date: benefit.paymentDate, type: 'lumpsum-in', value: benefit.expectedAmount ?? '',
     currency: benefit.currency, name: `${benefit.name} · DB`, financeRef: benefit.id,
     status: benefit.status, enabled: benefit.enabled,
+  });
+  for (const scenario of f.scenarios) if (scenario.start) result.push({
+    id: 'scenario-' + scenario.id, date: scenario.start, type: 'plan', name: scenario.name,
+    value: '', financeRef: scenario.id, status: scenario.status, enabled: scenario.enabled, timelineKind: 'plan',
   });
   return result;
 }

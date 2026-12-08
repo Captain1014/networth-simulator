@@ -147,9 +147,10 @@ function addFinanceRecord(group, kind = null) {
   if (kind) record.kind = kind;
   record.name = L('New ', '새 ') + (kind || group);
   financeEnsure()[group].push(record);
+  UI.financeTab = financeTabFor(group);
   renderFinanceForm();
   const element = document.getElementById('finance-record-' + record.id);
-  if (element) { element.open = true; element.scrollIntoView({ block: 'nearest' }); }
+  if (element) { revealDisclosure(element); element.scrollIntoView({ block: 'nearest' }); }
   renderAll();
 }
 function removeFinanceRecord(group, index) {
@@ -185,11 +186,11 @@ function renderFinanceForm() {
   const previouslyOpen = new Set([...modal.querySelectorAll('details[open][id]')].map(x => x.id));
   modal.replaceChildren();
   const title = document.createElement('h2'); title.className = 'import-modal-title'; title.id = 'financeModal-title';
-  title.textContent = L('Finance model settings', '재무 모델 설정');
+  title.textContent = L('Your income, savings & plans', '수입·저축·계획');
   modal.appendChild(title);
   const intro = document.createElement('p');
-  intro.textContent = L('Effective-rate estimates, not statutory tax advice. Blank means unknown, not confirmed zero. Income, transfers and stock compensation settle once. Date ends are exclusive.',
-    '유효세율에 따른 추정 모델입니다. 빈칸은 확인된 0이 아니라 미입력입니다. 소득·자금이동·주식 보상은 한 번만 정산하며 종료 날짜는 제외합니다.');
+  intro.textContent = L('Choose what you want to edit. Start with income and spending; account and tax details are under Advanced. Unknown amounts can stay blank.',
+    '수정할 항목을 선택하세요. 수입·지출부터 확인하고, 계좌·세금 세부 설정은 고급에서 엽니다. 모르는 금액은 비워둘 수 있습니다.');
   modal.appendChild(intro);
   const error = document.createElement('p'); error.id = 'financeFormError'; error.setAttribute('role', 'alert'); modal.appendChild(error);
   const close = document.createElement('button'); close.type = 'button'; close.textContent = L('Apply and close', '적용 후 닫기');
@@ -198,21 +199,56 @@ function renderFinanceForm() {
     catch (e) { error.textContent = L('Check inputs: ', '입력을 확인하세요: ') + e.message; }
   });
   modal.appendChild(close);
+  const tabs = document.createElement('div'); tabs.className = 'finance-tabs'; tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', L('Finance sections', '재무 입력 구분'));
+  const panels = {};
+  const tabNames = [['cashflow', L('Income & spending', '수입·지출')], ['saving', L('Saving & investing', '저축·투자')],
+    ['plans', L('Life plans', '계획')], ['advanced', L('Advanced', '고급')]];
+  modal.appendChild(tabs);
+  for (const [key, label] of tabNames) {
+    const button = document.createElement('button'); button.type = 'button'; button.id = 'finance-tab-' + key;
+    button.textContent = label; button.dataset.financeTab = key; button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', 'finance-panel-' + key);
+    button.addEventListener('click', () => financeShowTab(key));
+    button.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const index = tabNames.findIndex(x => x[0] === key);
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? 3 : (index + (e.key === 'ArrowRight' ? 1 : 3)) % 4;
+      financeShowTab(tabNames[next][0], true);
+    });
+    tabs.appendChild(button);
+    const panel = document.createElement('section'); panel.id = 'finance-panel-' + key; panel.dataset.financePanel = key;
+    panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', button.id);
+    panels[key] = panel; modal.appendChild(panel);
+  }
+  const technical = document.createElement('p'); technical.className = 'finance-technical-note';
+  technical.textContent = L('Estimates use effective rates, not statutory tax advice. Blank is unknown, not verified zero. Transfers are not extra income. End dates exclude that date.',
+    '공제·세금은 유효 비율로 추정하며 법정 세금 계산이 아닙니다. 빈칸은 확인된 0이 아닙니다. 자산 이동은 추가 소득이 아니며 종료 날짜는 제외합니다.');
+  panels.advanced.appendChild(technical);
   const mode = document.createElement('label'); mode.className = 'finance-mode';
   const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = !!financeEnsure().useDetailedFlows;
   checkbox.addEventListener('change', () => financeToggleDetailed(checkbox.checked));
   mode.append(checkbox, document.createTextNode(L('Use dated itemized income/expense records instead of annual fields and legacy cash-flow events',
     '연간 입력·기존 수입/지출 이벤트 대신 날짜별 상세 항목 사용')));
-  modal.appendChild(mode);
+  panels.advanced.appendChild(mode);
+  const flowHelp = document.createElement('p'); flowHelp.className = 'finance-tab-help';
+  flowHelp.textContent = financeEnsure().useDetailedFlows
+    ? L('These dated records drive your projection. Open one record to change its amount, timing or tax basis.',
+      '이 항목들이 예측에 반영됩니다. 수정할 항목 하나를 열어 금액·기간·세전/실수령 기준을 확인하세요.')
+    : L('Currently using annual totals from Overview. Adding a dated record asks you to switch modes without double-counting the original totals.',
+      '현재 기본 정보의 연간 합계를 사용합니다. 항목을 추가하면 기존 합계와 중복 없이 상세 입력으로 전환할지 확인합니다.');
+  panels.cashflow.appendChild(flowHelp);
   for (const c of ['USD', 'KRW']) {
-    const { body } = financeSection(modal, `${c} ${L('cash and bank deposits', '현금·예금')}`, true);
+    const { details: cashDetails, body } = financeSection(panels.advanced, `${c} ${L('cash interest & tax', '현금 이자·세금')}`);
+    cashDetails.id = 'finance-cash-settings-' + c; cashDetails.open = previouslyOpen.has(cashDetails.id);
     const specs = {
       ratePct: { type: 'number', label: 'Bank annual yield % / 예금 연 이율', min: -99.99, max: 1000 },
       interestTaxPct: { type: 'number', label: 'Effective interest tax % / 이자 유효세율', max: 99.99 },
       confirmed: { type: 'boolean', label: 'Cash assumptions reviewed / 현금 가정 확인' },
     };
     for (const [key, spec] of Object.entries(specs)) financeField(['cash', c, key], spec, body);
-    const reserve = financeSection(modal, `${c} ${L('protected cash targets', '보호 현금 목표')}`, true);
+    const reserve = financeSection(panels.saving, `${c} ${L('cash to keep aside', '남겨둘 현금')}`, true);
     for (const [key, spec] of Object.entries(NWFinanceState.reserveSchema)) financeField(['cashReserves', c, key], spec, reserve.body);
     const note = document.createElement('p');
     note.textContent = L('Enter 0 explicitly only if no reserve is required. Targets are manual cash earmarks, not new assets or automatic forecasts of future bills. Required spending may still use this cash.',
@@ -220,7 +256,7 @@ function renderFinanceForm() {
     reserve.body.appendChild(note);
   }
   for (const a of accounts) {
-    const { details, body } = financeSection(modal, `${a.name || getAccTypeLabel(a.type)} · ${a.currency}`);
+    const { details, body } = financeSection(panels.advanced, `${a.name || getAccTypeLabel(a.type)} · ${a.currency}`);
     details.id = 'finance-account-' + a.id;
     details.open = previouslyOpen.has(details.id);
     for (const [key, spec] of Object.entries(NWFinanceState.accountSchema)) if (key !== 'model') {
@@ -257,17 +293,23 @@ function renderFinanceForm() {
     },
   };
   for (const [group, schema] of Object.entries(settingSchemas)) {
-    const { body } = financeSection(modal, group.replaceAll('_', ' '));
+    const name = ({ retirement: L('Retirement assumptions', '은퇴 가정'), model: L('Simulation options', '시뮬레이션 옵션'),
+      household: L('Household assumptions', '가계 합산 가정'), benefits: L('Pension / benefits', '연금·퇴직급여 상태') })[group];
+    const { details, body } = financeSection(panels.advanced, name);
+    details.id = 'finance-settings-' + group; details.open = previouslyOpen.has(details.id);
     for (const [key, spec] of Object.entries(schema)) financeField([group, key], spec, body);
   }
   for (const [group, schema] of Object.entries(NWFinanceState.schemas)) {
     const groupName = ({ dbBenefits: L('DB / severance benefits', 'DB형·일시금 퇴직급여'),
       allocations: L('Automatic surplus investing', '신규 잉여자금 자동 투자'),
       planningItems: L('Plan input review', '인생계획 입력 검토'),
-      comparisons: L('Replacement revenue comparisons', '매출 대체 비교') })[group] || group;
-    const { details, body } = financeSection(modal, `${groupName} · ${financeEnsure()[group].length}`);
+      comparisons: L('Replacement revenue comparisons', '매출 대체 비교'),
+      flows: L('Income & spending records', '수입·지출 항목'), scenarios: L('Life changes & switches', '이사·생활 변화'),
+      rsu: L('RSU vesting', 'RSU 베스팅'), espp: L('ESPP contributions', 'ESPP 납입'),
+      homes: L('Home purchases', '주택 구매') })[group] || group;
+    const { details, body } = financeSection(panels[financeTabFor(group)], `${groupName} · ${financeEnsure()[group].length}`);
     details.id = 'finance-group-' + group;
-    details.open = previouslyOpen.has(details.id);
+    details.open = previouslyOpen.has(details.id) || group === 'flows';
     body.classList.add('finance-records');
     if (group === 'allocations' || group === 'planningItems' || group === 'comparisons') {
       const help = document.createElement('p'); help.id = 'finance-' + group + '-help';
@@ -296,11 +338,20 @@ function renderFinanceForm() {
       const recordSection = financeSection(body, record.name || L('Unnamed record', '이름 없는 항목'));
       recordSection.details.id = 'finance-record-' + record.id;
       recordSection.details.open = previouslyOpen.has(recordSection.details.id);
-      const info = document.createElement('small'); info.className = 'finance-reference'; info.textContent = `ID: ${record.id}`; recordSection.body.appendChild(info);
+      const extra = financeSection(document.createDocumentFragment(), L('Connections & advanced fields', '연결·고급 설정'));
+      extra.details.id = 'finance-record-advanced-' + record.id;
+      extra.details.classList.add('finance-advanced-fields');
+      extra.details.open = previouslyOpen.has(extra.details.id);
+      const info = document.createElement('small'); info.className = 'finance-reference'; info.textContent = `ID: ${record.id}`; extra.body.appendChild(info);
+      const advancedFields = new Set(['scenarioId', 'endOnScenario', 'payrollSourceId', 'includedInFlowId',
+        'tcParentId', 'replaceRentFlowId', 'replacesFlowId', 'replacesEventId', 'sourceAccountId',
+        'destinationAccountId', 'payDay', 'payMonth', 'growthPct', 'cashSharePct',
+        'continueAfterRetirement', 'retirementRole', 'referenceGroup', 'referenceId', 'reviewConfirmed']);
       for (const [key, spec] of Object.entries(schema)) {
         if (group === 'scenarios' && key === 'scenarioId') continue;
-        financeField([group, index, key], spec, recordSection.body);
+        financeField([group, index, key], spec, advancedFields.has(key) ? extra.body : recordSection.body);
       }
+      recordSection.body.appendChild(extra.details);
       if (group === 'allocations') {
         const status = document.createElement('p'); status.className = 'finance-allocation-status';
         status.dataset.ruleId = record.id; status.setAttribute('aria-live', 'polite');
@@ -348,12 +399,14 @@ function renderFinanceForm() {
       recordSection.body.appendChild(remove);
     });
   }
+  financeShowTab(UI.financeTab);
   financeRefreshStatuses();
   enhanceAccessibility(modal);
 }
 function openFinanceSettings(accountId = null) {
   if (document.getElementById('financeModal')) return;
   financeEnsure();
+  UI.financeTab = accountId == null ? 'cashflow' : 'advanced';
   const overlay = document.createElement('div'); overlay.id = 'financeModal'; overlay.className = 'import-modal-overlay';
   const form = document.createElement('div'); form.id = 'financeForm'; form.className = 'import-modal finance-modal';
   overlay.appendChild(form); document.body.appendChild(overlay);
@@ -390,7 +443,7 @@ function setupFinanceControls() {
   const bar = document.getElementById('workspaceBar');
   const controls = document.createElement('div'); controls.className = 'finance-actions';
   const button = document.createElement('button'); button.id = 'openFinanceSettings'; button.type = 'button';
-  button.textContent = L('Finance model settings', '재무 모델 설정');
+  button.textContent = L('Edit income & plans', '수입·계획 수정');
   button.addEventListener('click', () => openFinanceSettings());
   const file = document.createElement('input'); file.type = 'file'; file.accept = '.json'; file.id = 'privateFinanceFile'; file.hidden = true;
   file.addEventListener('change', () => importPrivateFinanceFile(file));
@@ -420,7 +473,10 @@ function enhanceFinanceCards() {
   info.id = 'detailedFlowNotice'; info.className = 'event-timing-help';
   info.textContent = detailed ? L('Income/expense calculations use Finance model settings. The annual fields and old cash-flow events are preserved but not counted again.',
     '수입·지출은 재무 모델 설정의 상세 항목을 사용합니다. 연간 입력과 이전 수입·지출 이벤트는 보존하되 다시 합산하지 않습니다.') : '';
-  if (!info.isConnected) document.getElementById('annualIncome').closest('.section').prepend(info);
+  if (!info.isConnected) {
+    const section = document.getElementById('annualIncome').closest('.section');
+    (section.querySelector('.input-disclosure-body') || section).prepend(info);
+  }
   document.querySelectorAll('#eventList .ev-card').forEach(card => {
     const event = events.find(e => card.id === 'ev-' + e.id);
     const archived = detailed && event && ['income', 'expense', 'income-add', 'expense-add'].includes(event.type);

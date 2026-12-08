@@ -31,9 +31,12 @@ function runEventCurrencyTests({ assert, equal, near }) {
   near(rows[1].savings, 510, 'Same-day relocation events produce correct net savings');
   near(rows[2].income, 600, 'Currency-scoped income change persists in following years');
   const tableRow = document.querySelectorAll('#tblBody tr')[1];
-  equal(tableRow.children[2].textContent, fmt(600), 'Yearly table shows corrected total income');
-  equal(tableRow.children[3].textContent, fmt(90), 'Yearly table shows corrected total expense');
-  assert(tableRow.children[1].textContent.includes(' '), 'Same-day event labels remain separated');
+  equal(tableRow.querySelector('[data-column="income"]').textContent, fmt(600), 'Yearly table shows corrected total income');
+  equal(tableRow.querySelector('[data-column="expense"]').textContent, fmt(90), 'Yearly table shows corrected total expense');
+  const detail = document.getElementById('showCalculationDetails');
+  detail.checked = true; detail.dispatchEvent(new Event('change'));
+  assert(document.querySelectorAll('#tblBody tr')[1].children[1].textContent.includes(' '), 'Same-day event labels remain separated in detail view');
+  detail.checked = false; detail.dispatchEvent(new Event('change'));
   assert(document.querySelector('#ev-1 .event-currency-scope').textContent.includes('USD'), 'Income event explains which currency it changes');
   rows = load(changes.map(item => ({ ...item, id: 5 - item.id })).reverse());
   near(rows[1].income, 600, 'Changing cross-currency event order does not change income');
@@ -62,5 +65,5 @@ function runEventCurrencyTests({ assert, equal, near }) {
   equal(getStateForExport().money.annualIncome, base.money.annualIncome, 'Simulation never rewrites entered native income amounts');
   equal(getStateForExport().money.annualExpense, base.money.annualExpense, 'Simulation never rewrites entered native expense amounts');
   setDisplayCurrency('KRW');
-  equal(document.querySelectorAll('#tblBody tr')[1].children[2].textContent, fmt(125), 'KRW display uses the same corrected income result');
+  equal(document.querySelectorAll('#tblBody tr')[1].querySelector('[data-column="income"]').textContent, fmt(125), 'KRW display uses the same corrected income result');
 }

@@ -5,9 +5,9 @@ function eventScheduleState() {
 function renderProjectionPeriodNote(row) {
   const el = document.getElementById('projectionPeriodNote');
   if (!el || !row) return;
-  el.textContent = `${row.periodStart} – ${row.periodEnd} · ${row.periodDays}/${row.yearDays}${L(' days', '일')}. ` +
-    L('The first table row uses this period; inputs and annual summaries remain annual rates.',
-      '첫 테이블 행은 이 기간만 계산합니다. 입력 금액과 연간 요약은 연간 기준입니다.');
+  el.textContent = `${L('First row', '첫 계산 기간')}: ${row.periodStart} – ${row.periodEnd} · ${row.periodDays}${L(' days', '일')}`;
+  el.title = L('Recurring amounts use their entered monthly/annual units. Explicit payroll dates settle the scheduled payment in full.',
+    '반복 금액은 입력한 월·연 단위를 사용합니다. 지급일을 지정한 급여는 해당 입금액을 전액 반영합니다.');
 }
 function formatEventDate(value) {
   try {
@@ -51,6 +51,7 @@ function focusLifeEvent(id) {
   const card = document.getElementById('ev-' + id);
   if (!card) return;
   card.classList.add('open');
+  revealDisclosure(card);
   card.querySelector('.ev-head')?.setAttribute('aria-expanded', 'true');
   card.scrollIntoView({ block: 'center', behavior: 'auto' });
   (card.querySelector('.event-date') || card.querySelector('input, select'))?.focus({ preventScroll: true });
@@ -63,17 +64,24 @@ function renderEventTimeline() {
   try {
     NWCore.date(state.projectionStartDate);
     const source = typeof financeTimelineItems === 'function' ? financeTimelineItems() : events;
-    const sorted = [...source].sort((a, b) => NWCore.eventSortKey(a, state).localeCompare(NWCore.eventSortKey(b, state)) ||
+    const includeSchedules = !!document.getElementById('showRecurringSchedules')?.checked;
+    const sorted = source.filter(e => includeSchedules || e.timelineKind !== 'schedule' && e.enabled !== false).sort((a, b) => NWCore.eventSortKey(a, state).localeCompare(NWCore.eventSortKey(b, state)) ||
       String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
     for (const event of sorted) {
       let status = '';
       const age = NWCore.eventAge(event, state);
-      if (event.enabled === false) status = L('Disabled scenario / record', '비활성 시나리오·항목');
+      const f = financeEnsure();
+      const scenario = event.scenarioId ? f.scenarios.find(x => x.id === event.scenarioId) : null;
+      if (event.enabled === false) status = L('Not included — switched off', '사용 꺼짐 · 계산 미포함');
       else if (event.status === 'unknown') status = L('Unconfirmed · not forecast', '미확인 · 예측 제외');
+      else if ((event.status === 'estimated' || scenario?.status === 'estimated') && !f.model.includeTentative) status = L('Estimated scenarios switched off', '추정 시나리오 꺼짐 · 계산 미포함');
+      else if (event.scenarioId && (!scenario?.enabled || scenario.status === 'unknown')) status = L('Linked scenario not included', '연결된 시나리오 계산 미포함');
       else if (age < Number(state.inputs.currentAge)) status = L('Before projection · not reapplied', '예측 시작 이전 · 계산에 재반영하지 않음');
       else if (age > 100) status = L('Beyond projection horizon', '예측 기간 이후');
       else if (!event.date) status = L('Age-based · exact date not set', '나이 기준 · 정확한 날짜 미지정');
-      else status = event.date < NWCore.today() ? L('Past', '지난 일정') : event.date === NWCore.today() ? L('Today', '오늘') : L('Upcoming', '예정');
+      else if (event.timelineKind === 'schedule') status = L('Schedule starts here, not a one-off payment', '적용 시작일 · 당일 목돈 입출금 아님');
+      else status = event.date < NWCore.today() ? L('Date passed', '일정 날짜 지남') : event.date === NWCore.today() ? L('Today', '오늘') : L('Upcoming', '예정');
+      if (event.status === 'estimated' && event.enabled !== false) status += L(' · assumption', ' · 추정 가정');
       const item = document.createElement('li');
       item.className = 'event-timeline-item';
       const button = document.createElement('button');
@@ -81,9 +89,7 @@ function renderEventTimeline() {
       button.className = 'event-timeline-button';
       button.addEventListener('click', () => {
         if (!event.financeRef) { focusLifeEvent(event.id); return; }
-        openFinanceSettings();
-        const section = document.getElementById('finance-record-' + event.financeRef);
-        if (section) { section.open = true; section.scrollIntoView({ block: 'nearest' }); section.querySelector('input, select')?.focus(); }
+        focusFinanceRecord(event.financeRef);
       });
       const when = document.createElement(event.date ? 'time' : 'span');
       if (event.date) when.dateTime = event.date;
@@ -100,7 +106,15 @@ function renderEventTimeline() {
       }[event.type];
       let amount = '—';
       try { if (event.value != null && event.value !== '') amount = nativeMoney(NWCore.number(event.value), event.currency); } catch (_) {}
-      detail.textContent = `${t(kind || 'ev.noName')} · ${amount} · ${status}` +
+      const kindLabel = event.type === 'deposit-return' ? L('Deposit refund / asset transfer', '보증금 반환·자산 이동') :
+        event.type === 'deposit-pay' ? L('Deposit payment / asset transfer', '보증금 납부·자산 이동') :
+        event.type === 'plan' ? L('Life change', '생활 변화') :
+        event.timelineKind === 'schedule' ? (event.type.startsWith('expense') ? L('Spending schedule', '지출 적용') : L('Income schedule', '수입 적용')) :
+        event.frequency === 'once' ? L('One-time cash flow', '일회성 현금흐름') : t(kind || 'ev.noName');
+      const unit = event.frequency === 'monthly' ? L(' per month', ' / 월') :
+        event.frequency === 'annual_rate' ? L(' annual rate', ' / 연간 기준') : '';
+      const basis = event.amountBasis === 'gross' ? L(' before deductions', ' · 공제 전') : '';
+      detail.textContent = `${kindLabel}${event.type === 'plan' ? '' : ` · ${amount}${unit}${basis}`} · ${status}` +
         (event.endDate ? ` · ${L('Until', '종료')} ${formatEventDate(event.endDate)}` : '');
       button.append(when, name, detail);
       item.appendChild(button);
@@ -137,7 +151,8 @@ function setupEventDates() {
   document.querySelector('#panel-basic .section').appendChild(field);
   const intro = document.createElement('p');
   intro.className = 'event-timing-help';
-  intro.textContent = L('Choose exact dates and follow your events below. The dated ledger is summarized by calendar year.', '날짜를 선택하고 아래 타임라인에서 일정을 확인하세요. 날짜별 계산 결과를 연도별로 요약합니다.');
+  intro.textContent = L('Major changes and one-off transfers. Regular income and spending schedules are hidden unless you choose to see them.',
+    '이사·목돈 이동 등 주요 일정입니다. 매달 반복되는 수입·지출 일정은 선택해서 볼 수 있습니다.');
   const details = document.createElement('details');
   details.className = 'event-date-details';
   const summary = document.createElement('summary');
@@ -152,5 +167,20 @@ function setupEventDates() {
   timeline.className = 'event-timeline';
   timeline.setAttribute('aria-label', L('Life event timeline', '인생 이벤트 타임라인'));
   details.append(summary, note);
-  document.getElementById('eventList').before(intro, details, timeline);
+  const scheduleLabel = document.createElement('label'); scheduleLabel.className = 'timeline-filter';
+  const scheduleToggle = document.createElement('input'); scheduleToggle.type = 'checkbox'; scheduleToggle.id = 'showRecurringSchedules';
+  scheduleToggle.addEventListener('change', renderEventTimeline);
+  scheduleLabel.append(scheduleToggle, document.createTextNode(L('Also show income / spending schedules', '수입·지출 적용 일정도 보기')));
+  const review = document.createElement('button'); review.type = 'button'; review.id = 'reviewLifePlans';
+  review.className = 'review-plans-button'; review.textContent = L('Review plans without dates', '날짜 미정 계획 확인');
+  review.addEventListener('click', () => {
+    openFinanceSettings(); financeShowTab('plans');
+    const group = document.getElementById('finance-group-planningItems'); revealDisclosure(group);
+    group.scrollIntoView({ block: 'nearest' });
+  });
+  const editor = document.createElement('details'); editor.id = 'eventEditorDetails';
+  const editorTitle = document.createElement('summary'); editorTitle.textContent = L('Edit manually added transactions', '직접 추가한 거래 편집');
+  const eventList = document.getElementById('eventList');
+  eventList.before(intro, scheduleLabel, review, details, timeline, editor);
+  editor.append(editorTitle, eventList);
 }

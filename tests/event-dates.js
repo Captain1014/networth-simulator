@@ -1,4 +1,5 @@
 async function runEventDateTests({ assert, equal, near, throws }) {
+  document.getElementById('showRecurringSchedules').checked = true;
   const portion = (from, to) => (Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) /
     (Date.UTC(Number(from.slice(0, 4)) + 1, 0, 1) - Date.UTC(Number(from.slice(0, 4)), 0, 1));
   const base = NWCore.emptyState();
@@ -30,7 +31,10 @@ async function runEventDateTests({ assert, equal, near, throws }) {
   equal(rows[1].year, 2031, 'Simulation rows carry calendar years');
   assert(chartInst.data.labels[0].startsWith('2030'), 'Graph labels include calendar year');
   assert(document.querySelector('#tblBody tr td').textContent.startsWith('2030'), 'Table rows include calendar year');
-  assert(document.querySelectorAll('#tblBody tr')[1].textContent.includes(formatEventDate('2031-05-20')), 'Exact event date appears in yearly table');
+  const detailToggle = document.getElementById('showCalculationDetails');
+  detailToggle.checked = true; detailToggle.dispatchEvent(new Event('change'));
+  assert(document.querySelectorAll('#tblBody tr')[1].textContent.includes(formatEventDate('2031-05-20')), 'Exact event date appears in detailed yearly table');
+  detailToggle.checked = false; detailToggle.dispatchEvent(new Event('change'));
   equal([...document.querySelectorAll('#eventTimeline time')].map(el => el.dateTime), ['2031-05-20', '2032-03-04'], 'Timeline is chronological regardless of insertion order');
   assert(document.getElementById('event-date-1').type === 'date', 'Event editor uses calendar date input');
   assert(!document.querySelector('#eventList input[type="number"]'), 'Event editor does not ask for age');

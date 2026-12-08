@@ -239,6 +239,12 @@ function updateFxStatus() {
     : (W.fxMessage || L('Fetching a reference exchange rate…', '기준환율을 조회하고 있습니다…'));
   el.classList.toggle('status-error', !fx || !!W.fxMessage || stale);
   document.getElementById('refreshFx').disabled = W.fxBusy;
+  const tools = document.getElementById('workspaceTools');
+  if (tools) {
+    tools.classList.toggle('needs-attention', !fx || !!W.fxMessage || stale);
+    tools.querySelector('summary').textContent = L('Exchange rate & storage details', '환율·저장·복구 상세') +
+      (!fx || !!W.fxMessage || stale ? L(' · check rate', ' · 환율 확인 필요') : '');
+  }
 }
 async function refreshFx(force = true) {
   if (W.fxBusy) return;
@@ -360,7 +366,7 @@ function setupDialog(overlay, close) {
   overlay.onkeydown = e => {
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
     if (e.key !== 'Tab') return;
-    const nodes = [...dialog.querySelectorAll('button, input, textarea, select, [tabindex="0"]')].filter(el => !el.disabled && el.getClientRects().length);
+    const nodes = [...dialog.querySelectorAll('button, input, textarea, select, summary, [tabindex="0"]')].filter(el => !el.disabled && el.tabIndex >= 0 && isPresented(el));
     if (!nodes.length) return;
     const first = nodes[0], last = nodes[nodes.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -470,12 +476,13 @@ function setupWorkspace() {
   } catch (_) {}
   W.ready = true;
   setupFinanceControls();
+  setupSimplePresentation();
   document.getElementById('displayCurrency').addEventListener('change', e => setDisplayCurrency(e.target.value));
   for (const [id, fn] of Object.entries({ refreshFx: () => refreshFx(), useManualFx, migrateLegacy: migrateLegacySave, saveCurrentEntries, downloadRecovery, restorePrevious, undoDelete })) {
     document.getElementById(id).addEventListener('click', fn);
   }
   document.querySelector('.app').addEventListener('input', e => {
-    if (e.target.id === 'projectionStartDate') return;
+    if (['projectionStartDate', 'showCalculationDetails', 'showRecurringSchedules'].includes(e.target.id)) return;
     if (e.target.id === 'currentAge') renderEventList();
     if (e.target.matches('input[id]') && !e.target.closest('#accountList, #eventList')) renderAll();
   });
