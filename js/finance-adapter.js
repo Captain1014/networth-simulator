@@ -44,7 +44,7 @@ function financeMonteCarloAsync(state) {
   if (typeof Worker === 'undefined') return Promise.resolve(NWFinanceEngine.monteCarlo(state));
   return new Promise((resolve, reject) => {
     const script = document.querySelector('script[src*="finance-adapter.js"]');
-    const url = new URL('finance-worker.js?v=20261207-1', script.src);
+    const url = new URL('finance-worker.js?v=20261208-1', script.src);
     const worker = new Worker(url);
     const timeout = setTimeout(() => { worker.terminate(); reject(new Error('simulation-timeout')); }, 180000);
     worker.onmessage = event => {
@@ -130,6 +130,7 @@ function renderFinanceTable(rows) {
       if (key === 'shortfall' && row.shortfall > 1e-7 || key === 'netWorth' && row.netWorth < 0) cell.className = 'neg';
       line.appendChild(cell);
     }
+    attachYearDetail(line, row.year);
     body.appendChild(line);
   }
 }
@@ -180,6 +181,7 @@ function renderFinanceDetailTable(rows) {
       if (v < 0 || (i === values.length - 2 && v > 1e-7)) cell.className = 'neg';
       line.appendChild(cell);
     });
+    attachYearDetail(line, r.year);
     body.appendChild(line);
   }
 }

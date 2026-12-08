@@ -202,6 +202,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       runEventCurrencyTests({ assert, equal, near });
       await runFinanceUiTests({ assert, equal, near });
       await runPresentationTests({ assert, equal, near });
+      await runYearDetailTests({ assert, equal, near });
 
       const s = NWCore.emptyState();
       s.projectionStartDate = '2030-01-01'; // Analytic full-year contribution/currency fixture.

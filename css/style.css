@@ -1167,6 +1167,36 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
 }
 
 /* Readable defaults; technical detail remains available on demand. */
+.year-detail-row { cursor: pointer; }
+.year-detail-button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; padding: 4px 0; min-height: 32px; }
+.year-detail-row:hover { background: rgba(212,168,83,.055); }
+.year-detail-row:hover .year-detail-button { color: var(--gold); }
+.import-modal.year-detail-modal { width: min(920px, 96vw); max-height: 92dvh; padding: 24px; gap: 14px; }
+.year-detail-header { position: sticky; top: -24px; z-index: 3; background: var(--card); padding: 12px 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--border); }
+.year-detail-header h2 { font-size: 18px; }
+.year-detail-back { font: inherit; cursor: pointer; border: 1px solid var(--border2); border-radius: 7px; padding: 9px 12px; background: var(--card2); color: var(--text); }
+.year-detail-period { font-size: 12px; color: var(--text3); }
+.year-detail-intro { font-size: 13px; color: var(--text2); line-height: 1.7; }
+.year-detail-warning, .year-detail-danger { padding: 12px 14px; border-radius: 7px; font-size: 13px; line-height: 1.7; background: rgba(212,168,83,.07); color: var(--gold); border-left: 3px solid var(--gold); }
+.year-detail-danger { color: var(--red); background: rgba(224,96,96,.08); border-left-color: var(--red); }
+.year-detail-metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; }
+.year-detail-metric { padding: 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; min-width: 0; text-align: left; color: var(--text); font: inherit; cursor: pointer; }
+.year-detail-metric:hover { border-color: var(--gold); }
+.year-detail-metric span { display: block; font-size: 12px; color: var(--text2); margin-bottom: 8px; }
+.year-detail-metric strong { font: 500 clamp(14px,1.8vw,20px) var(--mono); overflow-wrap: anywhere; }
+.year-detail-section { border-top: 1px solid var(--border); padding-top: 20px; scroll-margin-top: 100px; }
+.year-detail-section h3 { font-size: 17px; margin-bottom: 12px; }
+.year-detail-section p { font-size: 13px; color: var(--text2); line-height: 1.75; margin: 10px 0; }
+.year-source-card { padding: 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; margin: 10px 0; }
+.year-source-card h4 { font-size: 14px; margin-bottom: 10px; overflow-wrap: anywhere; }
+.year-source-card .year-detail-warning { color: var(--gold); }
+.year-amount-line { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid rgba(44,44,58,.4); font-size: 13px; }
+.year-amount-line span { color: var(--text2); min-width: 0; overflow-wrap: anywhere; }
+.year-amount-line strong { font-family: var(--mono); text-align: right; white-space: nowrap; font-weight: 500; }
+.year-amount-line[data-component$="total"], .year-amount-line[data-component="ending"] { border-top: 1px solid var(--border2); color: var(--gold); padding-top: 12px; margin-top: 8px; }
+.year-payments { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; }
+.year-payments > summary { cursor: pointer; color: var(--teal); font-size: 13px; }
+.year-payments .year-amount-line { font-size: 12px; }
 details:not([open]) > :not(summary) { display: none !important; }
 :root { --text2: #b3b3c6; --text3: #9292a9; }
 .app { grid-template-columns: 320px minmax(0, 1fr); }
@@ -1261,6 +1291,17 @@ details:not([open]) > :not(summary) { display: none !important; }
 }
 @media (max-width: 768px) {
   .app { display: block; }
+  .import-modal.year-detail-modal { padding: 16px; max-height: 94dvh; }
+  .year-detail-header { top: -16px; flex-direction: column; align-items: stretch; gap: 10px; }
+  .year-detail-header h2 { font-size: 17px; }
+  .year-detail-back { min-height: 44px; }
+  .year-detail-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .year-detail-metric { padding: 12px; }
+  .year-detail-metric strong { font-size: 15px; }
+  .year-amount-line { gap: 10px; font-size: 12px; }
+  .year-source-card { padding: 12px; }
+  .year-detail-section { scroll-margin-top: 145px; }
+  .year-payments { padding: 10px; }
   .input-navigation { display: none; }
   .header { padding: 14px 16px; }
   .workspace-bar { padding: 12px 16px; }
