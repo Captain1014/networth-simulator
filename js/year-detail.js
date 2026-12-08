@@ -33,7 +33,7 @@ function annualDetailData(rows, year, state) {
     }).filter(g => Math.abs(g.amount) > 1e-7);
   }
   const income = group(entries.flatMap(e => {
-    if (['income', 'lump-income'].includes(e.kind)) return [e];
+    if (['income', 'lump-income', 'dividend-cash'].includes(e.kind)) return [e];
     if (['rsu-vesting', 'db-new-benefit'].includes(e.kind) && e.cash > 0) {
       return [{ ...e, gross: e.kind === 'rsu-vesting' ? e.amount : e.knownGross, amount: e.cash }];
     }
@@ -50,7 +50,7 @@ function annualDetailData(rows, year, state) {
     if (['account-transfer', 'db-existing-asset-payment'].includes(e.kind)) amount = e.amount;
     if (e.kind === 'home-purchase') amount = -e.downPayment;
     if (e.kind === 'vehicle-purchase') amount = -e.amount;
-    if (['vehicle-sale', 'earmarked-cash-transfer', 'savings-principal-return'].includes(e.kind)) amount = e.amount;
+    if (['vehicle-sale', 'earmarked-cash-transfer', 'vehicle-reserve-release', 'savings-principal-return'].includes(e.kind)) amount = e.amount;
     if (e.kind === 'espp-purchase' && e.cash > 0) amount = e.cash;
     return Number.isFinite(amount) && Math.abs(amount) > 1e-7 ? [{ ...e, amount }] : [];
   });
@@ -183,6 +183,12 @@ function openYearDetail(year) {
           '만기 원금을 새로운 소득으로 다시 더하지 않습니다. 가입·기여금·비과세 자격은 가정이며 승인·혜택 보장이 아닙니다.'));
       }
       const source = group.source;
+      if (group.kind === 'dividend-cash') {
+        amountLine(card, L('Gross dividend included in total return', '총수익률에 포함된 세전 배당'), group.gross);
+        amountLine(card, L('Modeled dividend tax (already deducted)', '추정 배당세 (이미 차감됨)'), -group.tax);
+        text(card, L('Paid into same-currency bank cash after retirement; not also reinvested or added to share basis. Existing surplus-investment rules still apply to unspent cash.',
+          '은퇴 후 같은 통화의 은행 현금으로 지급하며 주식 잔액·취득원가에 중복 반영하지 않습니다. 쓰고 남은 현금에는 기존 잉여자금 자동 투자 규칙이 적용됩니다.'));
+      }
       if (source?.taxTreatment === 'gross') {
         amountLine(card, L('Before modeled deductions', '공제 전 지급액'), group.gross);
         if (group.businessCost) amountLine(card, L('Business costs deducted first', '먼저 차감한 사업비'), -group.businessCost);

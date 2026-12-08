@@ -195,6 +195,26 @@ async function runYearDetailTests({ assert, equal, near }) {
     const wealthLines = [...document.querySelectorAll('#yearWealthBridge [data-component]')].filter(e => e.dataset.component !== 'ending');
     near(wealthLines.reduce((sum, e) => sum + Number(e.dataset.value), 0), 2270, 'Visible wealth bridge reconciles interest and price change once');
     equal(financeModelFingerprint(captureState()), unchanged, 'New explanations change no financial input');
+    closeYearDetail();
+    const payout = NWCore.emptyState(); payout.projectionStartDate = '2030-01-01'; payout.fx = state.fx;
+    Object.assign(payout.inputs, { currentAge: '60', retireAge: '60', inflation: '0', returnVolatility: '0' });
+    for (const c of ['USD', 'KRW']) payout.finance.cash[c] = { ratePct: 0, interestTaxPct: 0, confirmed: true };
+    account(payout, 'taxable', 10000, { dividendYieldPct: 1.5, dividendTaxPct: 20,
+      dividendSettlement: 'reinvest_until_retirement' }, { rate: '1.5' });
+    applyWorkspaceState(payout); renderAll(); openYearDetail(2030);
+    const paid = annualDetailData(UI.rows, 2030, captureState());
+    near(paid.display.cashIncome, 120, 'Yearly table counts paid net dividend only once');
+    near(paid.income.find(g => g.kind === 'dividend-cash').amount, 120, 'Annual source breakdown identifies cash dividends');
+    near(paid.incomeRemainder, 0, 'Cash dividends are not left as unexplained other income');
+    near(paid.valuationAdjustment, 0, 'Cash payout is not also treated as valuation gain');
+    near(paid.display.dividends, 0, 'Paid dividend is not labeled as reinvested');
+    near(sum(paid.wealthEquation), 10120, 'Payout wealth bridge reconciles once');
+    near(Number(document.querySelector('#yearIncome [data-component="income-total"]').dataset.value),
+      120, 'Visible dividend cash-income total agrees with annual ledger');
+    closeYearDetail(); openFinanceSettings();
+    const settlement = document.getElementById('finance-accounts-1-dividendSettlement');
+    equal(settlement.value, 'reinvest_until_retirement', 'Editor displays saved retirement dividend settlement');
+    closeFinanceSettings();
   } finally {
     closeYearDetail();
     UI.tableDetails = false; document.getElementById('showCalculationDetails').checked = false;

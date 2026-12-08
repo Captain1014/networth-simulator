@@ -83,6 +83,8 @@ function financeField(path, spec, container) {
       db: L('DB defined benefit', 'DB 확정급여형'), severance_lump_sum: L('Severance lump sum', '일시금 퇴직금'),
       gross: L('Before tax', '세전'), net: L('After tax', '세후'),
       cash: L('Cash payment', '현금 수령'), retirement_account: L('Retirement account', '연금계좌 수령'),
+      reinvest: L('Always reinvest', '계속 재투자'),
+      reinvest_until_retirement: L('Reinvest before retirement; cash after', '은퇴 전 재투자·은퇴 후 현금 수령'),
       new_benefit: L('New separate entitlement', '기존 자산에 없는 별도 퇴직급여'),
       existing_account_transfer: L('Transfer already-owned retirement assets', '이미 보유한 퇴직자산 이동'),
     };

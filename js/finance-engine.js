@@ -28,7 +28,7 @@
       employeeContributions: 0, employerContributions: 0, esppDeductions: 0,
       debtPayments: 0, debtInterest: 0, transfers: 0, withdrawals: 0,
       shortfall: 0, skippedContributions: 0, dbBenefitCash: 0, dbBenefitTransfers: 0,
-      marketPriceChange: 0, namedCashInterestNet: 0, retainedDividendsNet: 0,
+      marketPriceChange: 0, namedCashInterestNet: 0, retainedDividendsNet: 0, paidDividendsNet: 0,
       bankInterestGross: 0, bankInterestNet: 0, otherAssetValuation: 0,
       realizedBrokerageGain: 0, brokerageBasisSold: 0,
       autoInvested: 0, events: [], accSnapshot: [],
@@ -531,6 +531,17 @@
         row.transfers += price; row.expense += fees; row.paidExpense += fees; monthlyExpense += fees;
         row.events.push({ type: 'vehicle-buy', label: e.name, date: activeDate });
         log('vehicle-purchase', e.name, price, { transfer: true, fees, newIncome: false });
+        const source = accounts.find(a => a.id === e.sourceAccountId && a.model === 'cash' &&
+          accessible(a, activeDate) && !savingLocked(a, activeDate));
+        if (e.releaseRemainder && source) {
+          const remainder = source.balance;
+          cash[source.currency].balance += remainder;
+          source.balance = 0; source.costBasis = 0;
+          source.cfg = { ...source.cfg, protectBalance: false };
+          row.transfers += remainder;
+          log('vehicle-reserve-release', e.name, remainder, { accountId: source.id,
+            currency: source.currency, transfer: true, newIncome: false });
+        }
         return;
       }
       if (op.type === 'vehicle-sell') {
@@ -900,10 +911,22 @@
             ...(key === 'ordinary' ? { investmentOrdinary: result.grossIncome } : {}) });
           result.tax += tax; result.netIncome -= tax; result.balance -= tax; result.costBasis -= tax;
         }
+        const payDividend = growModel === 'brokerage' && a.cfg.wrapper === 'none' &&
+          a.cfg.dividendSettlement === 'reinvest_until_retirement' && activeDate >= retireDate;
+        if (payDividend) {
+          // Growth and the tax ledger already recognized this dividend once.
+          result.balance -= result.netIncome; result.costBasis -= result.netIncome;
+          cash[a.currency].balance += result.netIncome;
+          row.income += result.netIncome; monthlyIncome += result.netIncome;
+          row.paidDividendsNet += result.netIncome;
+          trackNewCash(a.currency, result.netIncome);
+          if (result.grossIncome > 0) log('dividend-cash', a.name, result.netIncome, {
+            accountId: a.id, currency: a.currency, gross: result.grossIncome, tax: result.tax });
+        }
         a.balance = result.balance; a.costBasis = result.costBasis;
         row.marketPriceChange += result.appreciation;
         if (a.model === 'cash') row.namedCashInterestNet += result.netIncome;
-        else if (growModel === 'brokerage') row.retainedDividendsNet += result.netIncome;
+        else if (growModel === 'brokerage' && !payDividend) row.retainedDividendsNet += result.netIncome;
         row.taxes += result.tax; row.investmentIncome += result.grossIncome;
         row.grossIncome += result.grossIncome;
       }
