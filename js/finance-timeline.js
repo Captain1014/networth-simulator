@@ -50,6 +50,12 @@
     }
     const ageDate = value => `${year(start) + Number(value) - startAge}-01-01`;
     const allocations = f.allocations.filter(enabled);
+    const contributions = f.contributions.filter(enabled);
+    for (const rule of contributions) {
+      cut(rule.start); cut(rule.end);
+      if (!rule.start || rule.amount == null || rule.accountId == null) warn(`Monthly saving paused; inputs missing / 월 납입 입력 필요: ${rule.name}`);
+      if (rule.status !== 'confirmed') warn(`Monthly saving provisional / 월 납입 계획 잠정: ${rule.name}`);
+    }
     for (const rule of allocations) {
       cut(rule.start); cut(rule.end);
       const missing = NWFinanceState.allocationIssues(state, rule);
@@ -247,7 +253,7 @@
     }
     for (const list of operations.values()) list.sort((a, b) => a.priority - b.priority || (Number(a.data?.id) || 0) - (Number(b.data?.id) || 0));
     return { state, f, start, end, retireDate, startAge, lastYear, flows, operations, segments,
-      scenarios, grants, espp, dbBenefits, allocations, useTarget, targets, warnings: [...warnings], usd, money, ageDate };
+      scenarios, grants, espp, dbBenefits, allocations, contributions, useTarget, targets, warnings: [...warnings], usd, money, ageDate };
   }
   window.NWFinanceTimeline = { compile, yearFraction, ms, iso };
 })();

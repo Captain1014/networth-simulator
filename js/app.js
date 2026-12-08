@@ -953,6 +953,7 @@ function removeAccount(id) {
   rememberUndo();
   accounts = accounts.filter(a => a.id !== id);
   for (const rule of financeEnsure().allocations) if (Number(rule.accountId) === id) { rule.accountId = null; rule.enabled = false; }
+  for (const rule of financeEnsure().contributions) if (Number(rule.accountId) === id) { rule.accountId = null; rule.enabled = false; }
   for (const plan of financeEnsure().planningItems) if (plan.referenceGroup === 'accounts' && Number(plan.referenceId) === id) {
     plan.referenceId = ''; plan.reviewConfirmed = false;
   }
@@ -972,6 +973,7 @@ function updateAccount(id, field, value) {
   a[field] = value;
   if (field === 'withdrawTaxRate') financeEnsure().accounts[id].effectiveTaxPct = value;
   if (field === 'type' && !['taxable', 'cash'].includes(value) && !a.retireDrawAge) a.retireDrawAge = '60';
+  if (field === 'type' && value !== 'cash') financeEnsure().accounts[id].protectBalance = false;
   if (field === 'type' && value !== 'taxable') {
     for (const rule of financeEnsure().allocations) if (Number(rule.accountId) === id) { rule.accountId = null; rule.enabled = false; }
   }

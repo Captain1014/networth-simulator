@@ -13,6 +13,14 @@
     scenarioId: S('Scenario ID (blank = baseline) / 시나리오 ID'),
   };
   const schemas = {
+    contributions: {
+      ...common,
+      accountId: N('Receiving savings account / 수령 저축·투자계좌'),
+      amount: N('Fixed monthly deposit (account currency) / 월 고정 납입액 (계좌 통화)'),
+      start: D('First eligible settlement date / 첫 적용 월말의 시작일'),
+      end: D('End date (exclusive) / 종료일'),
+      continueAfterRetirement: B('Continue after retirement / 은퇴 후에도 납입'),
+    },
     allocations: {
       ...common, enabled: B('Enable automatic investing / 자동 투자 사용'),
       currency: E('Source cash currency / 출금 현금 통화', ['USD', 'KRW']),
@@ -24,7 +32,7 @@
     planningItems: {
       name: S('Plan / 계획'), enabled: B('Show in review list / 검토 목록 표시', true),
       referenceGroup: E('Linked input group / 연결 입력 종류',
-        ['none', 'flows', 'accounts', 'scenarios', 'rsu', 'espp', 'homes', 'dbBenefits', 'allocations', 'comparisons', 'cash', 'retirement', 'benefits']),
+        ['none', 'flows', 'accounts', 'scenarios', 'rsu', 'espp', 'homes', 'dbBenefits', 'allocations', 'contributions', 'comparisons', 'cash', 'retirement', 'benefits']),
       referenceId: S('Linked input / 연결 입력'),
       targetDate: D('Target date (if known) / 목표 날짜'),
       targetYear: N('Target year (if only year known) / 목표 연도', null, 9900),
@@ -147,6 +155,8 @@
     employmentEnd: D('Employment end / 재직 종료일'),
     endOnScenario: S('Employment ends on scenario ID / 재직 종료 시나리오 ID'),
     balanceConfirmed: B('Current balance confirmed / 현재 잔액 확인', true),
+    returnConfirmed: B('Return assumption reviewed (off = principal-only placeholder) / 수익률 가정 확인 (꺼짐 = 원금만 임시 계산)', true),
+    protectBalance: B('Earmark this cash account (required spending may use it) / 현금계좌 목적자금 보호 (필수 지출에는 사용 가능)'),
   };
   const reserveSchema = {
     emergencyAmount: N('Emergency cash target / 비상금 목표'),
@@ -154,9 +164,9 @@
   };
   function defaults() {
     return {
-      version: 3, useDetailedFlows: false, migrationReviewed: false, legacyEventsArchived: false,
+      version: 4, useDetailedFlows: false, migrationReviewed: false, legacyEventsArchived: false,
       cashReserves: { USD: record({}, reserveSchema), KRW: record({}, reserveSchema) },
-      allocations: [], planningItems: [], comparisons: [],
+      allocations: [], contributions: [], planningItems: [], comparisons: [],
       cash: { USD: { ratePct: 0, interestTaxPct: null, confirmed: false },
         KRW: { ratePct: 0, interestTaxPct: null, confirmed: false } },
       accounts: {}, flows: [], scenarios: [], rsu: [], espp: [], homes: [], dbBenefits: [],
@@ -224,7 +234,7 @@
   function normalize(raw, state) {
     const d = defaults();
     if (raw == null) raw = {};
-    if (!object(raw) || (raw.version != null && ![1, 2, 3].includes(raw.version))) throw new Error('finance-schema');
+    if (!object(raw) || (raw.version != null && ![1, 2, 3, 4].includes(raw.version))) throw new Error('finance-schema');
     const out = { ...d };
     out.useDetailedFlows = field(raw.useDetailedFlows, B('', false));
     out.migrationReviewed = field(raw.migrationReviewed, B('', false));
@@ -241,6 +251,7 @@
         : a.type === 'roth' ? 'roth' : 'deferred';
       out.accounts[a.id] = record({ ...raw.accounts?.[a.id], model }, accountSchema);
       const cfg = out.accounts[a.id];
+      if (cfg.protectBalance && model !== 'cash') throw new Error('protected-cash-account');
       if (cfg.model !== model) throw new Error('account-tax-model');
       if (cfg.costBasis != null && cfg.model === 'brokerage' && cfg.costBasis > 1e15) throw new Error('basis');
       if (cfg.dividendYieldPct > Math.max(0, Number(a.rate) + 100)) throw new Error('dividend-yield');
@@ -268,7 +279,7 @@
     const allIds = Object.keys(schemas).flatMap(key => out[key].map(x => x.id));
     if (new Set(allIds).size !== allIds.length) throw new Error('finance-global-id');
     const accountIds = new Set(state.accounts.map(x => x.id));
-    for (const group of ['flows', 'rsu', 'espp', 'homes', 'dbBenefits', 'allocations', 'comparisons']) {
+    for (const group of ['flows', 'rsu', 'espp', 'homes', 'dbBenefits', 'allocations', 'contributions', 'comparisons']) {
       for (const item of out[group]) {
         if (item.scenarioId && !scenarioIds.has(item.scenarioId)) throw new Error('scenario-reference');
         if (item.endOnScenario && !scenarioIds.has(item.endOnScenario)) throw new Error('scenario-reference');
@@ -280,6 +291,16 @@
         for (const k of ['payDay', 'payMonth', 'loanYears']) {
           if (item[k] != null && (!Number.isInteger(item[k]) || item[k] < 1)) throw new Error('finance-period');
         }
+      }
+    }
+    for (const rule of out.contributions) {
+      if (!rule.enabled || rule.status === 'unknown' || rule.accountId == null) continue;
+      const account = state.accounts.find(a => a.id === rule.accountId);
+      if (Number(account.contribSelf) > 0 || Number(account.contribSelfRate) > 0) throw new Error('contribution-legacy-overlap');
+      for (const other of out.contributions) {
+        if (other.id >= rule.id || !other.enabled || other.status === 'unknown' || other.accountId !== rule.accountId) continue;
+        if ((rule.start || '1900-01-01') < (other.end || '9999-12-31') &&
+            (other.start || '1900-01-01') < (rule.end || '9999-12-31')) throw new Error('contribution-overlap');
       }
     }
     for (const rule of out.allocations) {
@@ -458,6 +479,14 @@
           ...(target.kind === 'business' ? ['businessCost'] : []), ...(target.kind === 'gross_tc' ? ['cashSharePct'] : [])];
         if (!target.start) missing.push('start');
         included = !!(active && f.useDetailedFlows && (!model || model.flows.some(x => x.id === target.id)));
+      } else if (group === 'contributions') {
+        required = ['accountId', 'amount'];
+        if (!target.start) missing.push('start');
+        const account = state.accounts.find(a => a.id === target.accountId);
+        included = active && !!target.start && target.amount != null && !!account &&
+          (f.accounts[account.id].owner !== 'partner' || f.household.includePartner) &&
+          (!model || target.start < model.end && (!target.end || target.end > model.start) &&
+            (target.continueAfterRetirement || target.start < model.retireDate));
       } else if (group === 'allocations') {
         missing.push(...allocationIssues(state, target));
         included = active && !allocationIssues(state, target).length &&
@@ -489,6 +518,7 @@
       } else if (group === 'accounts') {
         const cfg = f.accounts[target.id];
         if (!cfg.balanceConfirmed) missing.push('balanceConfirmed');
+        if (!cfg.returnConfirmed) missing.push('returnConfirmed');
         if (!cfg.taxConfirmed) missing.push('taxConfirmed');
         for (const key of cfg.model === 'brokerage' ? ['costBasis', 'capitalGainsTaxPct', 'dividendTaxPct'] :
           cfg.model === 'cash' ? ['interestTaxPct'] : ['effectiveTaxPct']) if (cfg[key] == null) missing.push(key);

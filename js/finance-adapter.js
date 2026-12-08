@@ -44,7 +44,7 @@ function financeMonteCarloAsync(state) {
   if (typeof Worker === 'undefined') return Promise.resolve(NWFinanceEngine.monteCarlo(state));
   return new Promise((resolve, reject) => {
     const script = document.querySelector('script[src*="finance-adapter.js"]');
-    const url = new URL('finance-worker.js?v=20261208-1', script.src);
+    const url = new URL('finance-worker.js?v=20261208-2', script.src);
     const worker = new Worker(url);
     const timeout = setTimeout(() => { worker.terminate(); reject(new Error('simulation-timeout')); }, 180000);
     worker.onmessage = event => {
@@ -108,7 +108,7 @@ function renderFinanceTable(rows) {
     ['year', L('Year / age', '연도 / 나이'), r => yearAgeLabel(r)],
     ['income', L('Cash income (est.)', '예상 현금수입'), r => financeValue(r.income)],
     ['expense', L('Spending needs', '생활비·목돈 지출'), r => financeValue(r.expense)],
-    ['investment', L('Invested', '투자 납입'), r => financeValue(r.employeeContributions + r.autoInvested)],
+    ['investment', L('Saved / invested', '저축·투자 납입'), r => financeValue(r.employeeContributions + r.autoInvested)],
     ['available', L('Available funds (est.)', '예상 가용자금'), r => financeValue(r.totalLiquid)],
     ['netWorth', L('Net worth', '총순자산'), r => financeValue(r.netWorth)],
     ['shortfall', L('Funding gap', '부족액'), r => r.shortfall > 1e-7 ? financeValue(r.shortfall) : '—'],
@@ -377,6 +377,13 @@ function financeTimelineItems() {
   const result = events.filter(e => !(f.useDetailedFlows && ['income', 'expense', 'income-add', 'expense-add'].includes(e.type)))
     .map(e => ({ ...e, timelineKind: ['income', 'expense', 'income-add', 'expense-add'].includes(e.type) ? 'schedule' : 'event',
       frequency: ['income', 'expense', 'income-add', 'expense-add'].includes(e.type) ? 'annual_rate' : undefined }));
+  for (const rule of f.contributions) if (rule.start) {
+    const account = accounts.find(x => x.id === Number(rule.accountId));
+    result.push({ id: rule.id, date: rule.start, type: 'saving', value: rule.amount ?? '',
+      currency: account?.currency || 'USD', name: rule.name, financeRef: rule.id,
+      status: rule.status, enabled: rule.enabled, scenarioId: rule.scenarioId,
+      timelineKind: 'schedule', frequency: 'monthly', endDate: rule.end || '' });
+  }
   if (f.useDetailedFlows) for (const flow of f.flows) {
     if (!flow.start) continue;
     result.push({ id: flow.id, date: flow.start, type: flow.kind === 'expense' ? 'expense' : 'income',
