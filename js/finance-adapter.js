@@ -44,7 +44,7 @@ function financeMonteCarloAsync(state) {
   if (typeof Worker === 'undefined') return Promise.resolve(NWFinanceEngine.monteCarlo(state));
   return new Promise((resolve, reject) => {
     const script = document.querySelector('script[src*="finance-adapter.js"]');
-    const url = new URL('finance-worker.js?v=20261208-3', script.src);
+    const url = new URL('finance-worker.js?v=20261208-4', script.src);
     const worker = new Worker(url);
     const timeout = setTimeout(() => { worker.terminate(); reject(new Error('simulation-timeout')); }, 180000);
     worker.onmessage = event => {
@@ -58,6 +58,20 @@ function financeMonteCarloAsync(state) {
 }
 function financeText(id, value) { const el = document.getElementById(id); if (el) el.textContent = value; }
 function financeValue(value) { return value == null ? L('Not entered', '미입력') : fmt(value); }
+function financeAnnualDisplay(row, state = captureState()) {
+  const namedCashInterest = row.namedCashInterestNet || 0, dividends = row.retainedDividendsNet || 0;
+  const withdrawalTax = row.accSnapshot.reduce((sum, a) => sum + (a.taxes || 0), 0);
+  const namedCashBalance = row.accSnapshot.reduce((sum, a) => sum +
+    (a.accessible && state.accounts.find(input => input.id === a.id)?.type === 'cash' ? a.balance : 0), 0);
+  return {
+    cashIncome: row.income + namedCashInterest + dividends,
+    mainCashIncome: row.income, namedCashInterest, dividends,
+    marketChange: Number.isFinite(row.marketPriceChange) ? row.marketPriceChange : null,
+    cashBalance: row.invest + namedCashBalance, mainCashBalance: row.invest, namedCashBalance,
+    grossWithdrawals: row.withdrawals, withdrawalTax, netWithdrawals: Math.max(0, row.withdrawals - withdrawalTax),
+    realizedGain: row.realizedBrokerageGain ?? null, basisSold: row.brokerageBasisSold ?? null,
+  };
+}
 function financeMissingLabel(key) {
   const labels = { reference: 'Linked input / 연결 입력', reviewConfirmed: 'Review / 가정 검토',
     percentPct: 'Investment percentage / 투자 비율', emergencyAmount: 'Emergency target / 비상금 목표',
@@ -86,7 +100,8 @@ function renderFinanceSummary(rows) {
   const gap = rows.find(r => r.shortfall > 1e-7);
   financeText('sumDeplete', gap ? `${gap.year} · ${gap.age}${t('ageSfx')}` : L('Funded to 100', '100세까지 충당'));
   financeText('subDeplete', gap ? `${L('Unfunded', '미충족')} ${fmt(gap.shortfall)}` :
-    meta.provisional ? L('Provisional assumptions', '잠정 가정 포함') : L('No modeled funding gap', '모델상 자금 부족 없음'));
+    (chartMode === 'montecarlo' ? L('Fixed-return preview · ', '고정수익률 기준 · ') : '') +
+      (meta.provisional ? L('Provisional assumptions', '잠정 가정 포함') : L('No modeled funding gap', '모델상 자금 부족 없음')));
   document.getElementById('sumDeplete').className = gap ? 'val cr' : 'val cg';
   financeText('sumSave', fmt(rows[0].savings));
   financeText('subSave', `${rows[0].periodStart} – ${rows[0].periodEnd}`);
@@ -99,16 +114,20 @@ function renderFinanceTable(rows) {
   financeText('yearlyTableHelp', UI.tableDetails
     ? L('Calculation breakdown. Columns include subtotals and transfers; do not add them together.',
       '계산 상세입니다. 부분합과 자금 이동이 섞여 있으므로 열을 서로 더하지 마세요.')
-    : L('Annual estimates. Available funds exclude locked assets, before cash reserve targets. Investments show personal deposits + automatic transfers; full breakdown is optional.',
-      '연도별 추정입니다. 가용자금은 잠긴 자산 제외·비상금 목표 차감 전 금액입니다. 투자 납입은 본인 계좌 납입과 자동투자의 합계이며 세부 계산은 선택해서 볼 수 있습니다.'));
+    : L('Cash income includes after-tax interest/dividends retained in accounts, before personal deposits. Market price changes are not cash; net withdrawals move existing assets, not new income. Cash balance includes accessible cash pots, not locked term savings. Values are one fixed-return path, not Monte Carlo percentiles.',
+      '현금수입은 본인 납입 차감 전이며 계좌 내 유지·재투자한 세후 이자·배당을 포함합니다. 평가손익은 현금이 아니고 세후 계좌인출은 기존 자산 이동입니다. 현금 잔액에는 접근 가능한 현금계좌를 포함하고 만기 전 적금은 제외합니다. 표는 고정수익률 경로이며 MC 분위수가 아닙니다.'));
   if (UI.tableDetails) { renderFinanceDetailTable(rows); return; }
   const header = document.getElementById('tblHead'), body = document.getElementById('tblBody');
   header.replaceChildren(); body.replaceChildren();
+  const state = captureState();
   const columns = [
     ['year', L('Year / age', '연도 / 나이'), r => yearAgeLabel(r)],
-    ['income', L('Cash income (est.)', '예상 현금수입'), r => financeValue(r.income)],
+    ['income', L('Cash income incl. interest/dividends', '현금수입·이자·배당'), (r, d) => financeValue(d.cashIncome)],
+    ['marketChange', L('Investment price change', '투자 평가손익'), (r, d) => financeValue(d.marketChange)],
     ['expense', L('Spending needs', '생활비·목돈 지출'), r => financeValue(r.expense)],
     ['investment', L('Saved / invested', '저축·투자 납입'), r => financeValue(r.employeeContributions + r.autoInvested)],
+    ['withdrawals', L('Account withdrawals (net)', '계좌 인출 (세후)'), (r, d) => financeValue(d.netWithdrawals)],
+    ['cash', L('Cash balance', '현금 잔액'), (r, d) => financeValue(d.cashBalance)],
     ['available', L('Available funds (est.)', '예상 가용자금'), r => financeValue(r.totalLiquid)],
     ['netWorth', L('Net worth', '총순자산'), r => financeValue(r.netWorth)],
     ['shortfall', L('Funding gap', '부족액'), r => r.shortfall > 1e-7 ? financeValue(r.shortfall) : '—'],
@@ -122,12 +141,14 @@ function renderFinanceTable(rows) {
   const showOnly = document.getElementById('showRetireOnly').checked;
   for (const row of rows.filter(r => !showOnly || r.isRetired)) {
     const line = document.createElement('tr');
+    const display = financeAnnualDisplay(row, state);
     if (row.age === pN('retireAge')) line.classList.add('hl');
     if (row.shortfall > 1e-7) line.classList.add('funding-gap-row');
     for (const [key, , value] of columns) {
-      const cell = document.createElement('td'); cell.dataset.column = key; cell.textContent = value(row);
+      const cell = document.createElement('td'); cell.dataset.column = key; cell.textContent = value(row, display);
       if (key === 'year') cell.title = `${row.periodStart} – ${row.periodEnd}`;
-      if (key === 'shortfall' && row.shortfall > 1e-7 || key === 'netWorth' && row.netWorth < 0) cell.className = 'neg';
+      if (key === 'shortfall' && row.shortfall > 1e-7 || key === 'netWorth' && row.netWorth < 0 ||
+          key === 'marketChange' && display.marketChange < 0) cell.className = 'neg';
       line.appendChild(cell);
     }
     attachYearDetail(line, row.year);
@@ -140,15 +161,18 @@ function renderFinanceDetailTable(rows) {
   const accountIds = rows[0]?.accSnapshot.map(a => a.id) || [];
   const labels = [
     L('Year / age', '연도 / 나이'), L('Events', '이벤트'),
-    L('Net cash income', '순현금 수입'), L('Living / one-off needs', '생활비·목돈 수요'),
-    L('Cash surplus', '현금 잉여'), L('Bank cash', '예금·현금'),
+    L('Cash income incl. retained interest/dividends', '현금수입·이자·배당'), L('Living / one-off needs', '생활비·목돈 수요'),
+    L('Main-bucket cash surplus', '주 현금 잉여'), L('Accessible cash balances', '현금 잔액 (만기적금 제외)'),
+    L('Main cash buckets', '주 현금 버킷'), L('Investment price change', '투자 평가손익'),
+    L('Net account withdrawals', '계좌 인출 (세후)'), L('Brokerage basis sold', '일반투자 매도분 원가'),
+    L('Realized brokerage gain/loss', '일반투자 실현손익'),
     ...accountIds.map(id => `${accounts.find(a => a.id === id)?.name || id} (${L('gross', '세전 잔액')})`),
     L('Rental deposit', '임대보증금'), L('ESPP clearing', 'ESPP 대기자금'),
     L('DB cash settled (included)', 'DB 현금 수령 (기반영)'), L('DB retirement settled (included)', 'DB 연금계좌 정산 (기반영)'),
     L('Locked retirement', '잠긴 은퇴자산'), L('Available after estimated tax', '예상 세후 가용자금'),
     L('Protected cash held', '보호 현금 보유액'), L('Reserve funding gap', '보호 목표 부족액'),
     L('Available after reserve targets', '보호 목표 차감 후 가용자금'), L('Automatic investment transfers', '자동 투자 이체'),
-    L('Gross TC target', '세전 TC 목표'), L('Known gross (net inputs excluded)', '확인된 세전액 (세후 입력 제외)'),
+    L('Gross TC target', '세전 TC 목표'), L('Gross income excluding realized gains', '수입 세전 기준액 (실현손익 별도)'),
     L('Additional modeled taxes', '추가 모델 세금'), L('Employee deposits', '본인 계좌 납입'),
     L('Employer deposits', '회사 납입'), L('Loan payments', '부채 상환'),
     L('Unfunded needs', '미충족 자금'), L('Net worth (gross assets less debt)', '순자산 (자산−부채)'),
@@ -158,6 +182,7 @@ function renderFinanceDetailTable(rows) {
   header.appendChild(tr);
   const showOnly = document.getElementById('showRetireOnly').checked;
   for (const r of rows.filter(x => !showOnly || x.isRetired)) {
+    const d = financeAnnualDisplay(r);
     const line = document.createElement('tr');
     if (r.age === pN('retireAge')) line.classList.add('hl');
     const age = document.createElement('td'); age.textContent = yearAgeLabel(r);
@@ -170,7 +195,8 @@ function renderFinanceDetailTable(rows) {
     }
     if (!r.events.length) wrap.textContent = '—';
     eventCell.appendChild(wrap); line.appendChild(eventCell);
-    const values = [r.income, r.expense, r.savings, r.invest,
+    const values = [d.cashIncome, r.expense, r.savings, d.cashBalance,
+      r.invest, d.marketChange, d.netWithdrawals, d.basisSold, d.realizedGain,
       ...accountIds.map(id => r.accSnapshot.find(a => a.id === id)?.balance ?? 0),
       r.rentalDepositAsset, r.esppClearing, r.dbBenefitCash, r.dbBenefitTransfers, r.lockedRetirement, r.totalLiquid,
       r.protectedCash, r.reserveShortfall, r.freeAvailable, r.autoInvested,
@@ -306,16 +332,21 @@ function renderFinanceTarget(rows) {
 }
 function financeExportTable(rows, onlyRetired) {
   const list = rows.filter(r => !onlyRetired || r.isRetired);
-  const headers = ['Year / age', 'Events', 'Net cash income', 'Spending needs', 'Cash surplus', 'Cash',
+  const headers = ['Year / age', 'Events', 'Cash income incl. retained interest/dividends', 'Spending needs',
+    'Main-bucket cash surplus', 'Accessible cash balances', 'Main cash buckets', 'Investment price change',
+    'Gross account withdrawals', 'Withdrawal tax', 'Net account withdrawals', 'Brokerage basis sold', 'Realized brokerage gain/loss',
     'Rental deposit', 'ESPP clearing', 'DB cash settled (included)', 'DB retirement settled (included)', 'Locked assets', 'Available after estimated tax',
     'Protected cash held', 'Reserve funding gap', 'Available after reserve targets', 'Automatic investment transfers',
-    'Gross TC target', 'Gross income', 'Taxes', 'Employee contributions', 'Employer contributions',
+    'Gross TC target', 'Gross income excluding realized gains', 'Taxes', 'Employee contributions', 'Employer contributions',
     'Loan payments', 'Unfunded', 'Net worth'];
   const safe = value => String(value).replaceAll('|', '/').replaceAll('\n', ' ');
   const lines = ['| ' + headers.join(' | ') + ' |', '| ' + headers.map(() => '---').join(' | ') + ' |'];
   for (const r of list) {
+    const d = financeAnnualDisplay(r);
     const cells = [yearAgeLabel(r), r.events.map(e => `${e.date || ''} · ${e.label}`).join(', '),
-      ...[r.income, r.expense, r.savings, r.invest, r.rentalDepositAsset, r.esppClearing, r.dbBenefitCash, r.dbBenefitTransfers, r.lockedRetirement,
+      ...[d.cashIncome, r.expense, r.savings, d.cashBalance, r.invest, d.marketChange,
+        d.grossWithdrawals, d.withdrawalTax, d.netWithdrawals, d.basisSold, d.realizedGain,
+        r.rentalDepositAsset, r.esppClearing, r.dbBenefitCash, r.dbBenefitTransfers, r.lockedRetirement,
         r.totalLiquid, r.protectedCash, r.reserveShortfall, r.freeAvailable, r.autoInvested,
         r.grossTcTarget, r.grossIncome, r.taxes, r.employeeContributions, r.employerContributions,
         r.debtPayments, r.shortfall, r.netWorth].map(financeValue)];

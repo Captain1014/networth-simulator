@@ -133,6 +133,9 @@ function setupSimplePresentation() {
   toolbar.appendChild(toggleLabel);
   const help = document.createElement('p'); help.id = 'yearlyTableHelp'; help.className = 'table-help';
   toolbar.after(help);
+  const mcMeaning = document.createElement('p'); mcMeaning.id = 'mcMeaning'; mcMeaning.className = 'mc-explanation';
+  mcMeaning.hidden = true; mcMeaning.setAttribute('role', 'status');
+  document.getElementById('mc-controls').after(mcMeaning);
   let mobile = window.innerWidth <= 768;
   window.addEventListener('resize', () => {
     const next = window.innerWidth <= 768;

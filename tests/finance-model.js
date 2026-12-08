@@ -326,6 +326,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     runAllocationModelTests({ assert, near, equal, throws, base, account, flow, sim });
     runContributionModelTests({ assert, near, equal, throws, base, account, flow, sim });
     runPolicyModelTests({ assert, near, equal, throws, base, account, flow, sim });
+    runReturnDiagnosticTests({ assert, near, equal, base, account, sim });
     assert(!financeErrors.length, 'No finance runtime errors');
   } catch (error) { failed.push(error.stack || String(error)); }
   document.getElementById('results').textContent = JSON.stringify({ passed, failed }, null, 2);

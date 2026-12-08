@@ -173,6 +173,28 @@ async function runYearDetailTests({ assert, equal, near }) {
     near(unfunded.row.expense, 1000, 'Unfunded detail still shows full spending need');
     near(unfunded.row.paidExpense, 0, 'Unfunded detail does not pretend spending was paid');
     assert(document.querySelector('#yearDetailOverlay .year-detail-danger'), 'Annual review warns when locked wealth cannot pay bills');
+    closeYearDetail();
+    const split = NWCore.emptyState(); split.projectionStartDate = '2030-01-01'; split.fx = state.fx;
+    Object.assign(split.inputs, { currentAge: '30', retireAge: '60', inflation: '0', wageGrowthRate: '0', returnVolatility: '0' });
+    split.money.investAsset.USD = '1000';
+    split.finance.cash.USD = { ratePct: 10, interestTaxPct: 0, confirmed: true };
+    split.finance.cash.KRW = { ratePct: 0, interestTaxPct: 0, confirmed: true };
+    account(split, 'cash', 100, {}, { rate: '10' });
+    account(split, 'taxable', 1000, {}, { rate: '6' });
+    applyWorkspaceState(split); renderAll();
+    const unchanged = financeModelFingerprint(captureState());
+    equal(document.querySelector('#tblBody tr [data-column=\"income\"]').textContent, fmt(110), 'Cash-income column includes interest retained in another cash account');
+    equal(document.querySelector('#tblBody tr [data-column=\"marketChange\"]').textContent, fmt(60), 'Price-change column excludes cash interest');
+    equal(document.querySelector('#tblBody tr [data-column=\"cash\"]').textContent, fmt(1210), 'Cash-balance column includes accessible cash pots');
+    const exportLines = financeExportTable(UI.rows, false).split(String.fromCharCode(10));
+    equal(exportLines[0].split('|').length, exportLines[2].split('|').length, 'Return/withdrawal export headers align with values');
+    openYearDetail(2030);
+    near(Number(document.querySelector('#yearIncome [data-component=\"income-total\"]').dataset.value), 110, 'Detail cash-income total matches default column');
+    near(Number(document.querySelector('#yearReturns [data-component=\"market-change\"]').dataset.value), 60, 'Detail price change matches default column');
+    near(Number(document.querySelector('#yearCashBridge [data-component=\"ending\"]').dataset.value), 1100, 'Main-cash waterfall does not double count named-account interest');
+    const wealthLines = [...document.querySelectorAll('#yearWealthBridge [data-component]')].filter(e => e.dataset.component !== 'ending');
+    near(wealthLines.reduce((sum, e) => sum + Number(e.dataset.value), 0), 2270, 'Visible wealth bridge reconciles interest and price change once');
+    equal(financeModelFingerprint(captureState()), unchanged, 'New explanations change no financial input');
   } finally {
     closeYearDetail();
     UI.tableDetails = false; document.getElementById('showCalculationDetails').checked = false;
