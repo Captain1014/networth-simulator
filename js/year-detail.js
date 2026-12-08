@@ -49,6 +49,8 @@ function annualDetailData(rows, year, state) {
     if (e.kind === 'withdrawal') amount = e.net;
     if (['account-transfer', 'db-existing-asset-payment'].includes(e.kind)) amount = e.amount;
     if (e.kind === 'home-purchase') amount = -e.downPayment;
+    if (e.kind === 'vehicle-purchase') amount = -e.amount;
+    if (['vehicle-sale', 'earmarked-cash-transfer', 'savings-principal-return'].includes(e.kind)) amount = e.amount;
     if (e.kind === 'espp-purchase' && e.cash > 0) amount = e.cash;
     return Number.isFinite(amount) && Math.abs(amount) > 1e-7 ? [{ ...e, amount }] : [];
   });
@@ -165,15 +167,26 @@ function openYearDetail(year) {
       const card = node('article', 'year-source-card');
       card.appendChild(node('h4', '', annualEntryLabel(group.label)));
       amountLine(card, L('Cash received in this period', '이 기간에 반영한 현금'), group.amount);
+      if (group.entries.some(e => e.principalExcluded != null)) {
+        const sum = key => group.entries.reduce((n, e) => n + (e[key] || 0), 0);
+        amountLine(card, L('Returned owned principal (excluded from income)', '반환된 기존 원금 (수입 합계에서 제외)'), sum('principalExcluded'));
+        amountLine(card, L('Modeled simple interest', '추정 단리 이자'), sum('interest'));
+        amountLine(card, L('Conditional government grant', '자격 충족 가정의 정부 기여금'), sum('conditionalGrant'));
+        text(card, L('Maturity is not another deposit of all contributed principal. Grant and tax eligibility are assumptions, not approval or guaranteed benefits.',
+          '만기 원금을 새로운 소득으로 다시 더하지 않습니다. 가입·기여금·비과세 자격은 가정이며 승인·혜택 보장이 아닙니다.'));
+      }
       const source = group.source;
       if (source?.taxTreatment === 'gross') {
         amountLine(card, L('Before modeled deductions', '공제 전 지급액'), group.gross);
         if (group.businessCost) amountLine(card, L('Business costs deducted first', '먼저 차감한 사업비'), -group.businessCost);
         amountLine(card, L('Modeled deductions (already subtracted above)', '추정 공제 (위 현금에 이미 차감됨)'), -group.tax);
-        if (source.taxPct != null) text(card, `${L('Saved deduction assumption', '저장된 공제 가정')}: ≈${source.taxPct.toLocaleString(undefined, { maximumFractionDigits: 4 })}%. ` +
+        if (group.entries.some(e => e.taxModel === 'us_ca_ytd')) text(card,
+          L('US/California year-to-date tax estimate replaces the old fixed deduction rate. Pre-tax 401(k) transfers are shown separately below.',
+            '미국·CA 연간 누계 세금 추정이 기존 고정 공제율을 대체합니다. 세전401(k) 이체는 아래에 별도로 표시합니다.'));
+        else if (source.taxPct != null) text(card, `${L('Saved deduction assumption', '저장된 공제 가정')}: ≈${source.taxPct.toLocaleString(undefined, { maximumFractionDigits: 4 })}%. ` +
           L('A planning assumption, not confirmation of actual tax withheld.', '계획에 사용한 가정이며 실제 원천징수·납부 세액을 확정한 것은 아닙니다.'));
         if (source.kind === 'gross_tc') text(card, `${L('Only the cash portion settles here', '여기서는 현금 비중만 정산')}: ${source.cashSharePct}%`);
-        if (source.taxPct == null && source.kind !== 'business') text(card,
+        if (source.taxPct == null && source.kind !== 'business' && !group.entries.some(e => e.taxModel === 'us_ca_ytd')) text(card,
           L('No deduction rate was entered, so no withholding was modeled here. This is not confirmation of tax-free income.',
             '공제율 미입력으로 이 정산에는 공제를 반영하지 않았습니다. 실제 비과세라는 뜻이 아닙니다.'), 'year-detail-warning');
       } else if (source?.taxTreatment === 'net') {
@@ -206,6 +219,22 @@ function openYearDetail(year) {
       L('Other modeled cash income / adjustments (such as bank interest)', '기타 모델 현금수입·조정 (예: 예금 이자)'), data.incomeRemainder);
   }
   amountLine(income, L('Total cash income', '현금수입 합계'), row.income, 'income-total');
+  if (row.usTax) {
+    const tax = node('article', 'year-source-card'); tax.id = 'yearUsTax';
+    tax.appendChild(node('h4', '', L('US/California estimated tax and saving', '미국·CA 세금과 은퇴저축 추정')));
+    for (const [key, label] of [
+      ['federal', L('Federal income tax', '연방 소득세')], ['california', L('California income tax', 'CA 소득세')],
+      ['payroll', L('Employee Social Security / Medicare', '근로자 Social Security·Medicare')],
+      ['seTax', L('Self-employment tax', '사업소득 사회보장세')], ['additionalMedicare', L('Additional Medicare', '추가 Medicare')],
+      ['sdi', L('CA disability insurance', 'CA 장애보험 공제')], ['niit', L('Net investment income tax', '순투자소득세')],
+      ['deferrals', L('Pre-tax 401(k) principal (not tax)', '세전401(k) 납입 원금 (세금 아님)')],
+      ['employer', L('Employer match (assumed, not bank income)', '회사 매칭 (가정·은행수입 아님)')],
+      ['roth', L('Year-end eligible Roth IRA deposit', '연말 자격 내 Roth IRA 납입')],
+    ]) amountLine(tax, label, row.usTax[key] || 0);
+    text(tax, L('2026 reference rules with assumed future indexing. Year-to-date liability, not an exact paycheck-withholding or tax-return calculation. Spouse income, treaty/PFIC, itemization, credits, AMT and RMDs may be incomplete. Net cash income is before the separately shown personal saving transfers.',
+      '2026년 참조세법과 미래 한도 인상 가정입니다. 연간 누계 세액 추정이며 실제 급여 원천징수·세무신고 계산이 아닙니다. 배우자 소득·국제과세·PFIC·항목별공제·세액공제·AMT·의무인출은 미확인 범위가 있습니다. 현금수입은 별도 표시한 본인 납입 차감 전 금액입니다.'));
+    income.appendChild(tax);
+  }
   const expense = section('yearExpenses', L('2. What spending was included?', '2. 어떤 지출을 반영했나요?'));
   if (data.complete) {
     for (const group of data.expense) {
@@ -272,8 +301,8 @@ function openYearDetail(year) {
     ['cash-auto', L('− automatic investment', '− 자동 투자'), -row.autoInvested],
     ['cash-espp', L('− ESPP cash deductions', '− ESPP 현금 공제'), -row.esppDeductions],
     ['cash-assets', L('± asset funding / transfers and other adjustments', '± 보증금·계좌인출 등 자산 이동·기타 조정'), data.assetCash],
-  ], row.invest, L('This is bank cash only. It excludes your brokerage and retirement account balances.',
-    '은행 현금만의 연결식입니다. 일반 투자계좌와 은퇴계좌 잔액은 포함하지 않습니다.'));
+  ], row.invest, L('This is the main bank-cash buckets only. Named cash saving pots, brokerage and retirement accounts are shown separately in account balances.',
+    '주 현금 통화 버킷의 연결식입니다. 이름 붙인 목적자금·적금 현금계좌와 일반 투자·은퇴계좌는 계좌별 잔액에 따로 표시합니다.'));
   const wealth = equation('yearWealthBridge', L('5. How did net worth change?', '5. 총순자산은 어떻게 변했나요?'), [
     ['opening-wealth', L('Opening net worth', '연초 총순자산'), opening.netWorth],
     ['wealth-income', L('+ cash income', '+ 현금수입'), row.income],
@@ -307,7 +336,7 @@ function openYearDetail(year) {
   amountLine(available, L('Bank cash', '은행 현금'), row.invest);
   amountLine(available, L('Accessible accounts after assumed withdrawal taxes', '추정 인출 공제 후 접근 가능한 계좌'), row.totalLiquid - row.invest);
   amountLine(available, L('Estimated available funds, before reserves', '비상금 목표 차감 전 예상 가용자금'), row.totalLiquid, 'available-total');
-  amountLine(available, L('Locked retirement accounts (gross)', '잠긴 은퇴계좌 (세전)'), row.lockedRetirement);
+  amountLine(available, L('Restricted accounts (retirement / term savings, gross)', '접근 제한 계좌 (연금·만기적금, 세전)'), row.lockedRetirement);
   amountLine(available, L('Refundable rental deposit', '반환받을 임대보증금'), row.rentalDepositAsset);
   amountLine(available, L('Cash protection target', '현금 보호 목표'), row.reserveTarget);
   amountLine(available, L('Cash still needed to fill that target', '보호 목표에 부족한 현금'), row.reserveShortfall);

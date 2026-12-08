@@ -15,8 +15,8 @@ function revealDisclosure(element) {
 }
 function financeTabFor(group) {
   if (group === 'flows') return 'cashflow';
-  if (['allocations', 'contributions', 'cashReserves'].includes(group)) return 'saving';
-  if (['planningItems', 'scenarios', 'homes', 'dbBenefits'].includes(group)) return 'plans';
+  if (['allocations', 'contributions', 'savingsPlans', 'cashReserves'].includes(group)) return 'saving';
+  if (['planningItems', 'scenarios', 'homes', 'dbBenefits', 'vehicles'].includes(group)) return 'plans';
   return 'advanced';
 }
 function financeShowTab(tab, focus = false) {

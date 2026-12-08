@@ -79,7 +79,10 @@
       id: `initial-${c}`, currency: c, balance: usd(s.money.rentalDepositAsset[c], c),
     }]));
     const plans = new Map(m.espp.map(p => [p.id, { ...p, clearing: 0, contributedByYear: {} }]));
-    const homes = [];
+    const homes = [], vehicles = [];
+    const savingPlans = new Map(m.savingsPlans.map(p => [p.id, { ...p, interest: 0, grant: 0,
+      maturity: NWFinancePolicy.addMonths(p.start, p.months), closed: false }]));
+    const usYears = new Map();
     const endedRent = new Map();
     const flows = m.flows.map(x => ({ ...x }));
     const loans = [];
@@ -104,6 +107,77 @@
     let monthlyExpense = 0, monthlyDebtDue = 0, monthlyShortfall = 0, monthlyWithdrawals = 0;
     let monthlySelf = 0, monthlyEspp = 0;
     let activeDate = start, activeAge = m.startAge, row;
+    const usActive = (date = activeDate) => {
+      const p = f.usPolicy, sc = p.scenarioId ? m.scenarios.get(p.scenarioId) : null;
+      return p.enabled && !!p.start && date >= p.start && (!p.end || date < p.end) &&
+        (!p.scenarioId || !!sc) && (!sc?.start || date >= sc.start) && (!sc?.end || date < sc.end);
+    };
+    function usYear() {
+      const year = Number(activeDate.slice(0, 4));
+      if (!usYears.has(year)) usYears.set(year, NWFinancePolicy.emptyYear());
+      return usYears.get(year);
+    }
+    function recognizeUS(changes) {
+      const t = usYear();
+      for (const [key, value] of Object.entries(changes)) t[key] = (t[key] || 0) + value;
+      const year = Number(activeDate.slice(0, 4));
+      const total = NWFinancePolicy.usTax(t, f.usPolicy, year).total -
+        NWFinancePolicy.usTax(NWFinancePolicy.emptyYear(), f.usPolicy, year).total;
+      const tax = total - t.paid;
+      t.paid = total;
+      return tax;
+    }
+    function usBreakdown(year) {
+      const result = NWFinancePolicy.usTax(usYear(), f.usPolicy, year);
+      const context = NWFinancePolicy.usTax(NWFinancePolicy.emptyYear(), f.usPolicy, year);
+      for (const key of ['federal', 'california', 'payroll', 'seTax', 'additionalMedicare', 'sdi', 'niit', 'total']) result[key] -= context[key];
+      return result;
+    }
+    function savingLocked(a, date) {
+      return [...savingPlans.values()].some(p => p.accountId === a.id && !p.closed && date >= p.start && date < p.maturity);
+    }
+    function quoteWithdrawal(a, needed) {
+      if (usActive() && ['brokerage', 'deferred'].includes(a.model)) {
+        const t = usYear(), y = Number(activeDate.slice(0, 4));
+        const before = NWFinancePolicy.usTax(t, f.usPolicy, y).total;
+        const gainFraction = a.balance > 0 ? Math.max(0, a.balance - a.costBasis) / a.balance : 0;
+        const key = a.model === 'deferred' ? 'deferred' : f.usPolicy.gainsTreatment === 'long_term' ? 'gains' : 'ordinary';
+        const extra = gross => ({ [key]: gross * (a.model === 'deferred' ? 1 : gainFraction),
+          ...(key === 'ordinary' ? { investmentOrdinary: gross * gainFraction } : {}) });
+        const taxFor = gross => {
+          const hypothetical = { ...t };
+          for (const [k, v] of Object.entries(extra(gross))) hypothetical[k] = (hypothetical[k] || 0) + v;
+          return Math.max(0, NWFinancePolicy.usTax(hypothetical, f.usPolicy, y).total - before);
+        };
+        let gross = a.balance;
+        if (needed < a.balance - taxFor(a.balance)) {
+          let lo = 0, hi = a.balance;
+          for (let i = 0; i < 50; i++) {
+            const mid = (lo + hi) / 2;
+            if (mid - taxFor(mid) < needed) lo = mid; else hi = mid;
+          }
+          gross = hi;
+        }
+        const tax = taxFor(gross);
+        return { gross, tax, net: gross - tax, balance: Math.max(0, a.balance - gross),
+          costBasis: a.costBasis * (1 - (a.balance > 0 ? gross / a.balance : 0)),
+          deferredCompensation: 0, ordinaryIncome: a.model === 'deferred' ? gross : key === 'ordinary' ? gross * gainFraction : 0,
+          shortfall: Math.max(0, needed - gross + tax), usChanges: extra(gross) };
+      }
+      if (a.cfg.wrapper === 'isa_kr') {
+        const qualified = a.cfg.isaStart && activeDate >= NWCore.shiftYears(a.cfg.isaStart, 3);
+        return NWFinancePolicy.isaWithdraw(a, needed, qualified ? Math.max(0,
+          usd(a.cfg.isaExemption ?? 0, a.currency) - (a.isaExemptionUsed || 0)) : 0,
+        pct(qualified ? a.cfg.isaTaxPct : a.cfg.isaEarlyTaxPct));
+      }
+      return NWFinanceTax.withdraw(a, needed);
+    }
+    function settleWithdrawal(a, needed) {
+      const result = quoteWithdrawal(a, needed);
+      if (result.usChanges) recognizeUS(result.usChanges);
+      a.isaExemptionUsed = (a.isaExemptionUsed || 0) + (result.isaExemptionUsed || 0);
+      return result;
+    }
     function allocationActive(rule, date) {
       const scenario = rule.scenarioId ? m.scenarios.get(rule.scenarioId) : null;
       return date >= (rule.start || start) && date < (rule.end || m.end) &&
@@ -120,9 +194,9 @@
       journal.push({ date: activeDate, kind, label, amount, ...extra });
     }
     function accessible(a, date) {
-      return ['cash', 'brokerage'].includes(a.model) || date >= m.ageDate(a.retireDrawAge || 60);
+      return !savingLocked(a, date) && (['cash', 'brokerage'].includes(a.model) || date >= m.ageDate(a.retireDrawAge || 60));
     }
-    function afterTax(a) { return NWFinanceTax.withdraw(a, a.balance).net; }
+    function afterTax(a) { return quoteWithdrawal(a, a.balance).net; }
     function snapshot(date) {
       const cashTotal = cash.USD.balance + cash.KRW.balance;
       let available = cashTotal, locked = 0, accountTotal = 0, accountAfterTax = 0;
@@ -146,7 +220,7 @@
         protectedCash += Math.min(cash[c].balance, target);
         reserveShortfall += Math.max(0, target - cash[c].balance);
       }
-      for (const a of accounts.filter(a => a.model === 'cash' && a.cfg.protectBalance)) {
+      for (const a of accounts.filter(a => a.model === 'cash' && a.cfg.protectBalance && accessible(a, date))) {
         protectedCash += afterTax(a);
         reserveTarget += afterTax(a);
       }
@@ -155,14 +229,22 @@
         protectedCash, reservesKnown, reserveTarget: reservesKnown ? reserveTarget : null,
         reserveShortfall: reservesKnown ? reserveShortfall : null,
         freeAvailable: reservesKnown ? Math.max(0, available - reserveTarget) : null,
-        realAssets: staticReal + property, debt,
-        netWorth: cashTotal + accountTotal + deposit + clearing + staticReal + property - debt,
+        realAssets: staticReal + property + vehicles.reduce((sum, v) => sum + v.value, 0), debt,
+        netWorth: cashTotal + accountTotal + deposit + clearing + staticReal + property +
+          vehicles.reduce((sum, v) => sum + v.value, 0) - debt,
         totalFinancial: cashTotal + accountTotal,
       };
     }
     const initial = snapshot(start);
-    function fund(needed, currency, label, required = true, allowAccounts = true) {
+    function fund(needed, currency, label, required = true, allowAccounts = true, preferredAccountId = null) {
       let left = Math.max(0, needed);
+      const preferred = accounts.find(a => a.id === preferredAccountId && a.model === 'cash' && accessible(a, activeDate));
+      if (preferred && left > EPS) {
+        const result = settleWithdrawal(preferred, left);
+        preferred.balance = result.balance; preferred.costBasis = result.costBasis;
+        left -= result.net;
+        log('earmarked-cash-transfer', label, result.net, { accountId: preferred.id, transfer: true, newIncome: false });
+      }
       for (const c of [currency, currency === 'USD' ? 'KRW' : 'USD']) {
         const take = Math.min(cash[c].balance, left);
         cash[c].balance = Math.max(0, cash[c].balance - take);
@@ -175,7 +257,7 @@
         for (const a of ordered) {
           if (left <= EPS) break;
           if (!accessible(a, activeDate) || a.balance <= EPS) continue;
-          const result = NWFinanceTax.withdraw(a, left);
+          const result = settleWithdrawal(a, left);
           a.balance = result.balance; a.costBasis = result.costBasis;
           a.deferredCompensation = result.deferredCompensation;
           a.periodWithdrawals += result.gross; a.periodTaxes += result.tax;
@@ -275,18 +357,48 @@
         cashGross = gross * pct(flow.cashSharePct);
       }
       const profit = cashGross - cost;
-      const tax = flow.taxTreatment === 'gross' ? Math.max(0, profit) * pct(flow.taxPct) : 0;
+      let deferral = 0;
+      const policyIncome = usActive() && flow.taxTreatment === 'gross';
+      if (policyIncome && ['salary', 'gross_tc'].includes(flow.kind) && flow.currency === 'USD') {
+        const a = accounts.find(x => x.id === f.usPolicy.kAccountId);
+        const t = usYear(), annual = f.usPolicy.kEmployeeAnnual ?? 0;
+        if (a && activeDate < retireDate) {
+          const cap = (24500 + (activeAge >= 50 ? 8000 : 0)) *
+            NWFinancePolicy.indexed(f.usPolicy, Number(activeDate.slice(0, 4)));
+          deferral = Math.min(Math.max(0, cashGross), annual / 12 * Math.max(0, coverage),
+            Math.max(0, Math.min(cap, annual) - t.deferrals));
+          a.balance += deferral; a.costBasis += deferral;
+          row.employeeContributions += deferral; row.transfers += deferral; monthlySelf += deferral;
+          const match = Math.min(deferral * pct(f.usPolicy.matchPct),
+            Math.max(0, (f.usPolicy.matchCapAnnual ?? 0) - t.employer),
+            f.usPolicy.matchSalaryPct == null ? Infinity :
+              Math.max(0, (t.wages + cashGross) * pct(f.usPolicy.matchSalaryPct) - t.employer));
+          t.employer += match;
+          a.balance += match; a.costBasis += match;
+          row.employerContributions += match; row.nonCashCompensation += match;
+          if (deferral > EPS) log('employee-contribution', 'Pre-tax 401(k)', deferral,
+            { accountId: a.id, currency: 'USD', pretax: true, transfer: true, newIncome: false });
+          if (match > EPS) log('employer-contribution', '401(k) employer match (assumed)', match,
+            { accountId: a.id, cashIncome: false, annualCap: f.usPolicy.matchCapAnnual });
+        }
+      }
+      const tax = policyIncome ? recognizeUS({
+        [['salary', 'gross_tc'].includes(flow.kind) ? 'wages' : flow.kind === 'business' ? 'business' : 'ordinary']: profit,
+        deferrals: deferral,
+      }) : flow.taxTreatment === 'gross' ? Math.max(0, profit) * pct(flow.taxPct) : 0;
       const net = profit - tax;
       if (flow.taxTreatment === 'gross') {
         row.grossIncome += flow.kind === 'gross_tc' ? cashGross : gross;
         if (flow.kind === 'salary' || flow.kind === 'gross_tc') row.grossSalary += cashGross;
       } else row.netInputIncome += net;
       row.businessCosts += cost; row.taxes += tax; row.income += net;
-      if (net >= 0) { cash[flow.currency].balance += net; trackNewCash(flow.currency, net); }
-      else fund(-net, flow.currency, `Business loss: ${flow.name}`);
+      if (net - deferral >= 0) {
+        cash[flow.currency].balance += net - deferral; trackNewCash(flow.currency, net - deferral);
+      } else fund(deferral - net, flow.currency, `Business loss / payroll: ${flow.name}`);
       monthlyIncome += net;
       if (flow.taxTreatment === 'gross' && (flow.kind === 'salary' || flow.kind === 'gross_tc')) monthlyGrossSalary += cashGross;
-      log('income', flow.name, net, { gross, businessCost: cost, tax, currency: flow.currency });
+      log('income', flow.name, net, { gross, businessCost: cost, tax, currency: flow.currency,
+        pretaxContribution: deferral, taxModel: policyIncome ? 'us_ca_ytd' : 'effective' });
       if (flow.kind === 'salary' || flow.kind === 'gross_tc') payrollDeduct(flow.id, net, coverage);
     }
     function employmentActive(a, date) {
@@ -347,7 +459,7 @@
           if (!accessible(source, activeDate)) { warn(`DB source not yet accessible for cash / DB 현금 인출 시점 미도달: ${benefit.name}`); return; }
           const netFactor = source.balance > 0 ? afterTax(source) / source.balance : 1;
           const target = benefit.amountBasis === 'gross' ? value * netFactor : value;
-          const result = NWFinanceTax.withdraw(source, target);
+          const result = settleWithdrawal(source, target);
           source.balance = result.balance; source.costBasis = result.costBasis;
           source.deferredCompensation = result.deferredCompensation;
           source.periodWithdrawals += result.gross; source.periodTaxes += result.tax;
@@ -378,6 +490,46 @@
     }
     function process(op) {
       const e = op.data;
+      if (op.type === 'savings-maturity') {
+        const p = savingPlans.get(e), a = p && accounts.find(a => a.id === p.accountId);
+        if (!a || p.closed) return;
+        const principal = a.balance;
+        const grant = p.eligibilityAssumed ? p.grant : 0;
+        const tax = usActive() ? recognizeUS({ interest: p.interest, ordinary: grant }) :
+          p.eligibilityAssumed ? 0 : p.interest * pct(p.interestTaxPct);
+        const income = p.interest + grant - tax;
+        cash[a.currency].balance += principal + income;
+        a.balance = 0; a.costBasis = 0; p.closed = true;
+        row.income += income; monthlyIncome += income; row.grossIncome += p.interest + grant;
+        row.taxes += tax; row.investmentIncome += p.interest;
+        trackNewCash(a.currency, income);
+        log('savings-principal-return', p.name, principal, { accountId: a.id, transfer: true, newIncome: false });
+        log('income', p.name, income, { gross: p.interest + grant, tax, currency: a.currency,
+          principalExcluded: principal, interest: p.interest, conditionalGrant: grant });
+        row.events.push({ type: 'savings-maturity', label: p.name, date: activeDate });
+        return;
+      }
+      if (op.type === 'vehicle-buy') {
+        const price = usd(e.price, e.currency), fees = usd(e.fees ?? 0, e.currency);
+        const available = snapshot(activeDate).available;
+        if (available + EPS < price + fees) {
+          row.shortfall += price + fees - available; monthlyShortfall += price + fees - available;
+          log('unfunded-vehicle', e.name, price + fees, { assetCreated: 0 }); return;
+        }
+        fund(price + fees, e.currency, e.name, true, true, e.sourceAccountId);
+        vehicles.push({ id: e.id, value: price, depreciation: pct(e.depreciationPct ?? 0), currency: e.currency });
+        row.transfers += price; row.expense += fees; row.paidExpense += fees; monthlyExpense += fees;
+        row.events.push({ type: 'vehicle-buy', label: e.name, date: activeDate });
+        log('vehicle-purchase', e.name, price, { transfer: true, fees, newIncome: false });
+        return;
+      }
+      if (op.type === 'vehicle-sell') {
+        const v = vehicles.find(x => x.id === e);
+        if (!v) return;
+        cash[v.currency].balance += v.value;
+        log('vehicle-sale', e, v.value, { transfer: true, newIncome: false });
+        v.value = 0; return;
+      }
       if (op.type === 'db-benefit') { settleDbBenefit(e); return; }
       if (op.type === 'annotation') { row.events.push({ type: e.type, label: e.name, date: activeDate }); return; }
       if (op.type === 'replacement') {
@@ -515,7 +667,7 @@
         if (e.drainAccountId != null) {
           const a = accounts.find(x => x.id === e.drainAccountId);
           if (a && accessible(a, activeDate)) {
-            const result = NWFinanceTax.withdraw(a, afterTax(a));
+            const result = settleWithdrawal(a, afterTax(a));
             a.balance = result.balance; a.costBasis = result.costBasis; a.deferredCompensation = result.deferredCompensation;
             a.periodWithdrawals += result.gross; a.periodTaxes += result.tax;
             cash[e.currency].balance += result.net; row.taxes += result.tax; row.withdrawals += result.gross;
@@ -645,6 +797,32 @@
         log('employee-contribution', a.name, paid, { accountId: a.id, currency: a.currency, transfer: true });
         if (cfg.employerPayMonth == null) employerDeposit(a, monthlyYearFraction, paid + (scheduledPaid.get(a.id) || 0), base);
       }
+      for (const p of savingPlans.values()) {
+        if (p.closed || activeDate < p.start || activeDate >= p.maturity) continue;
+        const a = accounts.find(x => x.id === p.accountId);
+        if (!a) continue;
+        const desired = usd(p.amount, a.currency), paid = fund(desired, a.currency, p.name, false, false);
+        a.balance += paid; a.costBasis += paid;
+        if (p.eligibilityAssumed) p.grant += paid * pct(p.matchPct);
+        row.employeeContributions += paid; row.transfers += paid; monthlySelf += paid;
+        log('employee-contribution', p.name, paid, { accountId: a.id, currency: a.currency,
+          requested: desired, transfer: true, newIncome: false });
+        if (desired - paid > EPS) warn(`Term savings deposit underfunded / 적금 납입 부족: ${p.name}`);
+      }
+      if (usActive() && activeDate.endsWith('-12-31') && f.usPolicy.rothMaximize) {
+        const a = accounts.find(x => x.id === f.usPolicy.rothAccountId);
+        if (a) {
+          const t = usYear(), eligibility = NWFinancePolicy.rothLimit(t, f.usPolicy, segment.year, activeAge);
+          const desired = Math.max(0, eligibility.limit - t.roth);
+          const paid = fund(desired, 'USD', 'Roth IRA annual eligible contribution', false, false);
+          a.balance += paid; a.costBasis += paid; t.roth += paid;
+          row.employeeContributions += paid; row.transfers += paid; monthlySelf += paid;
+          log('employee-contribution', 'Roth IRA annual eligible contribution', paid, { accountId: a.id,
+            currency: 'USD', requested: desired, magi: eligibility.magi, eligibleLimit: eligibility.limit,
+            transfer: true, newIncome: false });
+          if (desired - paid > EPS) warn('Roth IRA deposit underfunded / Roth IRA 납입 자금 부족');
+        }
+      }
       allocateSurplus();
       if (activeDate >= bridge.start && activeDate < bridge.end) {
         bridge.requiredNet += Math.max(0, monthlyExpense + monthlyDebtDue - monthlyIncome);
@@ -671,7 +849,11 @@
       for (const op of m.operations.get(activeDate) || []) process(op);
       const shocks = new Map();
       for (const c of ['USD', 'KRW']) {
-        const result = NWFinanceTax.grow(cash[c], segment.fraction);
+        const result = NWFinanceTax.grow({ ...cash[c], interestTaxRate: usActive() ? 0 : cash[c].interestTaxRate }, segment.fraction);
+        if (usActive() && result.grossIncome > 0) {
+          const tax = recognizeUS({ interest: result.grossIncome });
+          result.tax += tax; result.netIncome -= tax; result.balance -= tax;
+        }
         cash[c].balance = result.balance;
         row.taxes += result.tax; row.investmentIncome += result.grossIncome;
         row.income += result.netIncome; row.grossIncome += result.grossIncome;
@@ -681,6 +863,14 @@
       for (const a of accounts) {
         if (a.balance > EPS && (!a.cfg.taxConfirmed || (a.model === 'brokerage' &&
             (a.cfg.capitalGainsTaxPct == null || a.cfg.costBasis == null)))) warn(`Account assumptions provisional / 계좌 가정 잠정: ${a.name || a.id}`);
+        const saving = [...savingPlans.values()].find(p => p.accountId === a.id && !p.closed && activeDate < p.maturity);
+        if (saving) {
+          if (activeDate >= saving.start) saving.interest +=
+            (a.balance + (saving.matchInterest ? saving.grant : 0)) * pct(saving.interestPct) * segment.fraction;
+          continue;
+        }
+        if (a.cfg.wrapper === 'isa_kr' && usActive()) warn('Foreign ISA US treatment/PFIC not determined; US securities approximation used / ISA 미국 과세·PFIC 미판정');
+        const growModel = a.cfg.wrapper === 'isa_kr' && !usActive() ? 'deferred' : a.model;
         let periodReturn = null;
         if (random && a.model !== 'cash' && a.cfg.returnConfirmed) {
           if (!shocks.has(a.marketGroup)) shocks.set(a.marketGroup, normal(random));
@@ -689,8 +879,16 @@
           periodReturn = Math.exp((Math.log1p(expected) - a.volatility ** 2 / 2) * segment.fraction +
             a.volatility * Math.sqrt(segment.fraction) * shocks.get(a.marketGroup)) - 1;
         }
-        const result = NWFinanceTax.grow({ ...a, annualReturn: a.annualReturn + (a.model === 'cash' || !a.cfg.returnConfirmed ? 0 : scenarioDelta) },
+        const result = NWFinanceTax.grow({ ...a, model: growModel,
+          dividendTaxRate: usActive() ? 0 : a.dividendTaxRate, interestTaxRate: usActive() ? 0 : a.interestTaxRate,
+          annualReturn: a.annualReturn + (a.model === 'cash' || !a.cfg.returnConfirmed ? 0 : scenarioDelta) },
           segment.fraction, periodReturn);
+        if (usActive() && result.grossIncome > 0) {
+          const key = a.model === 'cash' ? 'interest' : a.cfg.qualifiedDividends ? 'qualified' : 'ordinary';
+          const tax = recognizeUS({ [key]: result.grossIncome,
+            ...(key === 'ordinary' ? { investmentOrdinary: result.grossIncome } : {}) });
+          result.tax += tax; result.netIncome -= tax; result.balance -= tax; result.costBasis -= tax;
+        }
         a.balance = result.balance; a.costBasis = result.costBasis;
         row.taxes += result.tax; row.investmentIncome += result.grossIncome;
         row.grossIncome += result.grossIncome;
@@ -701,6 +899,7 @@
         loan.balance += interest; row.debtInterest += interest;
       }
       for (const home of homes) home.value *= NWCore.growthFactor(pct(home.appreciationPct), segment.fraction);
+      for (const vehicle of vehicles) vehicle.value *= NWCore.growthFactor(-vehicle.depreciation, segment.fraction);
       accumulate(segment);
       monthlyFraction += segment.monthFraction; monthlyYearFraction += segment.fraction;
       if (segment.monthEnd) closeMonth(segment);
@@ -713,6 +912,8 @@
         protectedCash: snap.protectedCash, freeAvailable: snap.freeAvailable, reservesKnown: snap.reservesKnown,
         reserveTarget: snap.reserveTarget, reserveShortfall: snap.reserveShortfall,
         savings: row.income - row.expense - row.debtPayments - row.employeeContributions - row.esppDeductions - row.autoInvested,
+        usTax: usActive() ? { ...usBreakdown(segment.year),
+          deferrals: usYear().deferrals, employer: usYear().employer, roth: usYear().roth } : null,
         accSnapshot: accounts.map(a => ({ id: a.id, balance: a.balance, costBasis: a.costBasis,
           accessible: accessible(a, segment.lastDate), withdrawals: a.periodWithdrawals, taxes: a.periodTaxes,
           afterTax: afterTax(a), deferredCompensation: a.deferredCompensation })),

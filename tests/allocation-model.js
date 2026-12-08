@@ -136,8 +136,8 @@ function runAllocationModelTests({ assert, near, equal, throws, base, account, f
   const legacy = structuredClone(s); legacy.finance.version = 2;
   delete legacy.finance.allocations; delete legacy.finance.cashReserves; delete legacy.finance.planningItems; delete legacy.finance.comparisons;
   const migrated = NWCore.validate(legacy);
-  equal(migrated.schemaVersion, 4, 'Allocation upgrade migrates to current root schema');
-  equal(migrated.finance.version, 4, 'Finance schema two upgrades to current schema');
+  equal(migrated.schemaVersion, 5, 'Allocation upgrade migrates to current root schema');
+  equal(migrated.finance.version, 5, 'Finance schema two upgrades to current schema');
   equal(migrated.finance.allocations, [], 'Old profile does not invent an investment instruction');
   equal(migrated.finance.cashReserves.USD.emergencyAmount, null, 'Old profile has unknown, not verified-zero reserves');
   equal(NWCore.validate(s).finance.allocations, s.finance.allocations, 'Allocation configuration survives validation round trip');
