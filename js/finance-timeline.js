@@ -32,8 +32,18 @@
     const money = key => usd(state.money[key]?.USD, 'USD') + usd(state.money[key]?.KRW, 'KRW');
     const active = x => x.enabled !== false && x.status !== 'unknown' &&
       (x.status !== 'estimated' || f.model.includeTentative);
-    const scenarios = new Map(f.scenarios.filter(active).map(x => [x.id, x]));
+    const inPlan = x => NWFinanceState.incomePlanIncludes(f, x.incomeClass);
+    // Unclassified scenarios retain their independent life-change switch.
+    const scenarios = new Map(f.scenarios.filter(x => active(x) &&
+      (x.incomeClass === 'needs_review' || inPlan(x))).map(x => [x.id, x]));
     const enabled = x => active(x) && (!x.scenarioId || scenarios.has(x.scenarioId));
+    const incomeSelected = x => !f.incomePlan.enabled || x.kind === 'expense' ||
+      x.category === 'partner' || inPlan(x);
+    if (f.incomePlan.enabled) {
+      const issues = NWFinanceState.incomePlanIssues(state);
+      if (issues.length) warn(`Income assumptions need review; unreviewed income excluded / 소득 가정 검토 필요·미검토 소득 제외: ${issues.length}`);
+      if (f.incomePlan.view !== 'baseline') warn('Career/channel amounts are optional assumptions, not guaranteed earnings / 커리어·채널 금액은 확정 소득이 아닌 선택 가정');
+    }
     const cuts = new Set([start, end]);
     const operations = new Map();
     function cut(date) { if (date && date >= start && date <= end) cuts.add(date); }
@@ -133,6 +143,11 @@
     const flows = [];
     function addFlow(raw) {
       if (dbReplacedFlows.has(raw.id)) return;
+      if (!incomeSelected(raw)) return;
+      if (f.incomePlan.enabled && raw.kind === 'salary' && raw.incomeClass === 'career' && !raw.replacesIncomeId) {
+        warn(`Career salary excluded; choose salary to replace / 커리어 급여 대체 대상 필요: ${raw.name || raw.id}`);
+        return;
+      }
       if (raw.enabled !== false && raw.status === 'unknown') {
         warn(`Unconfirmed flow excluded / 미확인 흐름 제외: ${raw.name || raw.id}`);
       }
@@ -144,9 +159,11 @@
       let finish = [raw.end || end, scenario?.end || end].sort()[0];
       if (raw.endOnScenario && scenarios.has(raw.endOnScenario)) finish = [finish, scenarios.get(raw.endOnScenario).start || end].sort()[0];
       if (['salary', 'business', 'gross_tc'].includes(raw.kind) && !raw.continueAfterRetirement) finish = [finish, retireDate].sort()[0];
-      if (finish <= begin || finish <= start) return;
+      if (finish <= begin || finish <= start || (f.incomePlan.enabled && begin >= end)) return;
       const item = {
         ...raw, start: begin, end: finish, annualAnchor: begin,
+        hasDeclaredComponents: f.incomePlan.enabled && raw.kind === 'gross_tc' &&
+          [...f.flows, ...f.rsu].some(x => x.tcParentId === raw.id),
         amountUSD: usd(raw.amount, raw.currency), costUSD: usd(raw.businessCost ?? 0, raw.currency),
       };
       if (raw.status !== 'confirmed') warn(`Flow provisional / 잠정 흐름: ${raw.name || raw.id}`);
@@ -168,6 +185,28 @@
     else for (const c of ['USD', 'KRW']) {
       addFlow(legacy(`legacy-income-${c}`, 'salary', c, state.money.annualIncome[c]));
       addFlow(legacy(`legacy-expense-${c}`, 'expense', c, state.money.annualExpense[c]));
+    }
+    if (f.incomePlan.enabled) {
+      const sourceById = new Map(f.flows.map(x => [x.id, x]));
+      const ancestors = flow => {
+        const ids = [];
+        let parent = flow.replacesIncomeId;
+        while (parent) { ids.push(parent); parent = sourceById.get(parent)?.replacesIncomeId; }
+        return ids;
+      };
+      const salaries = flows.filter(x => x.kind === 'salary' && x.category !== 'partner');
+      for (const flow of salaries) {
+        const chain = ancestors(flow);
+        flow.replacedPeriods = salaries.filter(x => ancestors(x).includes(flow.id))
+          .map(x => ({ start: x.start, end: x.end }));
+        for (const other of salaries) {
+          if (other.id <= flow.id || !flow.replacesIncomeId || !other.replacesIncomeId) continue;
+          const otherChain = ancestors(other);
+          const sameFamily = chain.some(id => otherChain.includes(id));
+          if (sameFamily && !chain.includes(other.id) && !otherChain.includes(flow.id) &&
+              flow.start < other.end && other.start < flow.end) throw new Error('income-replacement-overlap');
+        }
+      }
     }
     for (const e of state.events) {
       if (dbReplacedEvents.has(e.id)) continue;
@@ -211,14 +250,14 @@
         if (!f.retirement.pensionConfirmed) warn('Government pension assumptions unconfirmed / 공적 연금 가정 미확인');
       }
     }
-    const grants = f.rsu.filter(enabled);
+    const grants = f.rsu.filter(x => enabled(x) && inPlan(x));
     for (const grant of grants) {
       if (!grant.schedule.length) warn(`Vesting schedule missing; grant not an asset / 베스팅 미확인: ${grant.name}`);
       if (grant.taxPct == null) warn(`RSU vesting tax missing / RSU 세율 미입력: ${grant.name}`);
       const sc = grant.scenarioId ? scenarios.get(grant.scenarioId) : null;
       for (const vest of grant.schedule) if ((!sc?.start || vest.date >= sc.start) && (!sc?.end || vest.date < sc.end)) operation(vest.date, 'rsu', { grant, vest }, 3);
     }
-    const espp = f.espp.filter(enabled);
+    const espp = f.espp.filter(x => enabled(x) && inPlan(x));
     for (const plan of espp) {
       cut(plan.start); cut(plan.end);
       if (plan.eligibleAnnualPay == null || !plan.start) warn(`ESPP payroll base/date missing; no deduction / ESPP 공제 기준 미입력: ${plan.name}`);

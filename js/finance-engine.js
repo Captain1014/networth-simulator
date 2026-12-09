@@ -296,6 +296,7 @@
     }
     function flowActive(flow, date) {
       if (date < flow.start || date >= flow.end) return false;
+      if (flow.replacedPeriods?.some(period => date >= period.start && date < period.end)) return false;
       if (endedRent.has(flow.id) && date >= endedRent.get(flow.id)) return false;
       if (flow.kind === 'expense' && m.useTarget && date >= retireDate &&
           flow.retirementRole === 'base' && !flow.retirementTarget) return false;
@@ -359,7 +360,7 @@
       let cashGross = gross;
       if (flow.kind === 'gross_tc') {
         row.grossTcTarget += gross;
-        const cashComponents = flows.some(x => x.tcParentId === flow.id);
+        const cashComponents = !!flow.hasDeclaredComponents || flows.some(x => x.tcParentId === flow.id);
         if (cashComponents || flow.cashSharePct == null) {
           log('gross-tc-target', flow.name, gross, { actualCash: 0, componentsUsed: cashComponents });
           return;
@@ -994,6 +995,7 @@
       planning: f.planningItems.filter(x => x.enabled).map(x => NWFinanceState.planningStatus(s, x, m)),
       success: rows.every(r => r.shortfall < EPS), journal, months,
       assumptions: { timing: 'dated/month-end accrual', fx: 'fixed reference rate', marketCorrelation: 'shared shock within each group',
+        incomePlan: f.incomePlan.enabled ? f.incomePlan.view : 'legacy_unreviewed',
         taxes: 'user effective rates; no treaty/legal determination', recordLimit: 15000 } };
     return { rows, meta };
   }

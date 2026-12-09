@@ -28,28 +28,35 @@ function financeAt(path) {
 function financeSet(path, value) {
   let obj = financeEnsure();
   for (const key of path.slice(0, -1)) obj = obj[key];
+  const previous = obj[path[path.length - 1]];
   obj[path[path.length - 1]] = value;
   try {
     captureState();
     renderAll();
-    document.getElementById('financeFormError').textContent = '';
+    const box = document.getElementById('financeFormError');
+    if (box) box.textContent = '';
     financeRefreshStatuses();
+    financeRefreshIncomeReview();
+    return true;
   } catch (error) {
-    document.getElementById('financeFormError').textContent = L('Check setting: ', '설정을 확인하세요: ') + error.message;
+    obj[path[path.length - 1]] = previous;
     renderAll();
+    const box = document.getElementById('financeFormError');
+    if (box) box.textContent = L('Check setting: ', '설정을 확인하세요: ') + error.message;
+    return false;
   }
 }
-function financeField(path, spec, container) {
+function financeField(path, spec, container, prefix = 'finance-') {
   const field = document.createElement('div');
   field.className = 'finance-field';
   const label = document.createElement('label');
-  const id = 'finance-' + path.join('-');
+  const id = prefix + path.join('-');
   label.htmlFor = id;
   label.textContent = financeLabel(spec.label || path.at(-1));
   let input;
   const key = path.at(-1);
   const references = ['scenarioId', 'endOnScenario', 'payrollSourceId', 'includedInFlowId', 'replaceRentFlowId', 'tcParentId', 'accountId',
-    'sourceAccountId', 'destinationAccountId', 'replacesFlowId', 'replacesEventId', 'sourceFlowId', 'referenceId', 'kAccountId', 'rothAccountId'];
+    'sourceAccountId', 'destinationAccountId', 'replacesFlowId', 'replacesEventId', 'sourceFlowId', 'referenceId', 'kAccountId', 'rothAccountId', 'replacesIncomeId'];
   if (references.includes(key)) {
     input = document.createElement('select');
     const none = document.createElement('option'); none.value = ''; none.textContent = L('None / not entered', '없음 / 미입력'); input.appendChild(none);
@@ -61,7 +68,9 @@ function financeField(path, spec, container) {
         group === 'cash' ? ['USD', 'KRW'].map(x => [x, x]) :
         ['retirement', 'benefits', 'usPolicy'].includes(group) ? [[group, group]] :
         Array.isArray(f[group]) ? f[group].map(x => [x.id, x.name || x.id]) : [];
-    } else if (key === 'sourceFlowId') choices = f.flows.filter(x => x.kind === 'business').map(x => [x.id, x.name || x.id]);
+    } else if (key === 'replacesIncomeId') choices = f.flows.filter(x => x.kind === 'salary' &&
+      x.category !== 'partner' && x.frequency !== 'once' && x.id !== f.flows[path[1]]?.id).map(x => [x.id, x.name || x.id]);
+    else if (key === 'sourceFlowId') choices = f.flows.filter(x => x.kind === 'business').map(x => [x.id, x.name || x.id]);
     else if (key === 'kAccountId' || key === 'rothAccountId') choices = accounts
       .filter(a => a.currency === 'USD' && a.type === (key === 'kAccountId' ? 'traditional' : 'roth')).map(a => [a.id, a.name || String(a.id)]);
     else if (['sourceAccountId', 'destinationAccountId'].includes(key)) choices = accounts
@@ -80,6 +89,11 @@ function financeField(path, spec, container) {
   } else if (spec.type === 'select') {
     input = document.createElement('select');
     const names = {
+      needs_review: path[0] === 'scenarios' ? L('Independent life change', '별도 생활 가정') : L('Needs review', '검토 필요'),
+      confirmed_pay: L('Confirmed pay', '확정 급여'),
+      baseline: L('Baseline assumption', '기준 가정'),
+      career: L('Career upside', '커리어 상승 가정'),
+      channel_goal: L('Own-channel goal (not salary)', '개인 채널 목표 (급여 아님)'),
       db: L('DB defined benefit', 'DB 확정급여형'), severance_lump_sum: L('Severance lump sum', '일시금 퇴직금'),
       gross: L('Before tax', '세전'), net: L('After tax', '세후'),
       cash: L('Cash payment', '현금 수령'), retirement_account: L('Retirement account', '연금계좌 수령'),
@@ -111,7 +125,8 @@ function financeField(path, spec, container) {
       financeEnsure().planningItems[path[1]].referenceId = '';
       financeEnsure().planningItems[path[1]].reviewConfirmed = false;
     }
-    financeSet(path, value);
+    if (!financeSet(path, value)) { input.value = financeAt(path) ?? ''; return; }
+    if (['incomeClass', 'replacesIncomeId', 'kind', 'category'].includes(key)) renderFinanceForm();
     if (key === 'referenceGroup') renderFinanceForm();
     if (key === 'name') field.closest('details')?.querySelector('summary')?.replaceChildren(document.createTextNode(input.value || L('Unnamed', '이름 없음')));
   });
@@ -138,6 +153,7 @@ function financeToggleDetailed(checked) {
       if (!checked && f.flows.length && !confirm(L('Switch back to legacy annual totals? Itemized records remain saved but will not be used.',
         '이전 연간 합계 방식으로 바꿀까요? 상세 항목은 보존하되 계산에는 사용하지 않습니다.'))) return;
       f.useDetailedFlows = checked;
+      if (!checked) f.incomePlan.enabled = false;
     }
     renderAll();
     renderFinanceForm();
@@ -173,6 +189,10 @@ function removeFinanceRecord(group, index) {
     for (const flow of f.flows) {
       if (flow.includedInFlowId === item.id) flow.includedInFlowId = '';
       if (flow.tcParentId === item.id) flow.tcParentId = '';
+      if (flow.replacesIncomeId === item.id) {
+        flow.replacesIncomeId = '';
+        flow.enabled = false;
+      }
     }
     for (const grant of f.rsu) if (grant.tcParentId === item.id) grant.tcParentId = '';
     for (const plan of f.espp) if (plan.payrollSourceId === item.id) {
@@ -244,6 +264,7 @@ function renderFinanceForm() {
     : L('Currently using annual totals from Overview. Adding a dated record asks you to switch modes without double-counting the original totals.',
       '현재 기본 정보의 연간 합계를 사용합니다. 항목을 추가하면 기존 합계와 중복 없이 상세 입력으로 전환할지 확인합니다.');
   panels.cashflow.appendChild(flowHelp);
+  renderFinanceIncomeReview(panels.cashflow, previouslyOpen);
   for (const c of ['USD', 'KRW']) {
     const { details: cashDetails, body } = financeSection(panels.advanced, `${c} ${L('cash interest & tax', '현금 이자·세금')}`);
     cashDetails.id = 'finance-cash-settings-' + c; cashDetails.open = previouslyOpen.has(cashDetails.id);
@@ -380,6 +401,8 @@ function renderFinanceForm() {
         'continueAfterRetirement', 'retirementRole', 'referenceGroup', 'referenceId', 'reviewConfirmed']);
       for (const [key, spec] of Object.entries(schema)) {
         if (group === 'scenarios' && key === 'scenarioId') continue;
+        if (key === 'incomeClass' && group === 'flows' && (record.kind === 'expense' || record.category === 'partner')) continue;
+        if (key === 'replacesIncomeId' && (record.kind !== 'salary' || record.category === 'partner')) continue;
         financeField([group, index, key], spec, advancedFields.has(key) ? extra.body : recordSection.body);
       }
       recordSection.body.appendChild(extra.details);
@@ -432,7 +455,73 @@ function renderFinanceForm() {
   }
   financeShowTab(UI.financeTab);
   financeRefreshStatuses();
+  financeRefreshIncomeReview();
   enhanceAccessibility(modal);
+}
+function financeRefreshIncomeReview() {
+  const f = financeEnsure();
+  const issues = NWFinanceState.incomePlanIssues({ finance: f });
+  const text = f.incomePlan.enabled
+    ? L('Income plan: ', '소득 계획: ') + financeIncomeViewLabel(f.incomePlan.view)
+    : L('Existing projection · income not yet organized', '기존 예측 · 소득 가정 분류 전');
+  const status = document.getElementById('incomePlanStatus');
+  if (status) status.textContent = text;
+  for (const id of ['incomeReviewStatus', 'incomePlanReviewCount']) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = L('Items to review: ', '검토할 항목: ') + issues.length;
+  }
+  for (const button of document.querySelectorAll('[data-income-view]')) {
+    const selected = f.incomePlan.enabled && button.dataset.incomeView === f.incomePlan.view;
+    button.disabled = !f.incomePlan.enabled;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  }
+}
+function financeIncomeViewLabel(key) {
+  return ({ baseline: L('Baseline', '기준'), career: L('Career', '커리어'), goal: L('Goal', '목표') })[key];
+}
+function financeToggleIncomePlans(checked) {
+  if (checked && !financeEnsure().useDetailedFlows) financeToggleDetailed(true);
+  if (checked && !financeEnsure().useDetailedFlows) { renderFinanceForm(); return; }
+  if (checked && !confirm(L(
+    'Enable Baseline? Only classified income will be included. Needs-review income and career salaries without a replacement are excluded, not deleted. Review all pay and channel assumptions first.',
+    '기준 소득 계획을 사용할까요? 분류한 소득만 포함하며 미검토 소득·대체 대상 없는 커리어 급여는 삭제하지 않고 제외합니다. 급여와 채널 가정을 먼저 검토하세요.'))) {
+    renderFinanceForm(); return;
+  }
+  financeEnsure().incomePlan = { enabled: checked, view: 'baseline' };
+  renderAll(); renderFinanceForm();
+}
+function renderFinanceIncomeReview(parent, previouslyOpen) {
+  const { details, body } = financeSection(parent, L('Organize income', '소득 가정 정리'));
+  details.id = 'finance-income-review'; details.open = previouslyOpen.has(details.id);
+  const note = document.createElement('p');
+  note.textContent = L(
+    'Baseline = confirmed pay + ordinary-raise assumptions. Career adds optional career changes. Goal adds own-channel targets, not expected salary. Career salaries must replace a salary, never stack with it. Existing records stay Needs review until you classify them. Partner contributions remain a separate household assumption.',
+    '기준 = 확정 급여 + 일반 인상 가정입니다. 커리어는 선택한 이직·승진 가정을, 목표는 예상 급여가 아닌 개인 채널 목표를 추가합니다. 커리어 급여는 기존 급여를 대체해야 하며 더하지 않습니다. 기존 항목은 직접 분류하기 전까지 검토 필요 상태입니다. 파트너 분담금은 별도 가계 가정으로 유지합니다.');
+  const status = document.createElement('p'); status.id = 'incomeReviewStatus'; status.setAttribute('aria-live', 'polite');
+  const label = document.createElement('label'); label.className = 'finance-mode';
+  const toggle = document.createElement('input'); toggle.type = 'checkbox'; toggle.id = 'enableIncomePlans';
+  toggle.checked = financeEnsure().incomePlan.enabled;
+  toggle.addEventListener('change', () => financeToggleIncomePlans(toggle.checked));
+  label.append(toggle, document.createTextNode(L('Use reviewed income plans (starts on Baseline)', '검토한 소득 계획 사용 (기준으로 시작)')));
+  body.append(note, status, label);
+  for (const group of ['flows', 'rsu', 'espp']) financeEnsure()[group].forEach((record, index) => {
+    if (group === 'flows' && (record.kind === 'expense' || record.category === 'partner')) return;
+    const row = document.createElement('div'); row.className = 'income-review-row';
+    const name = document.createElement('p');
+    name.textContent = `${record.name || L('Unnamed income', '이름 없는 소득')} · ${group === 'flows' ? record.kind : group.toUpperCase()}` +
+      (group === 'flows' ? ` · ${record.amount ?? L('Unknown', '미확인')} ${record.currency} / ${record.frequency}` : '');
+    row.appendChild(name);
+    financeField([group, index, 'incomeClass'], NWFinanceState.schemas[group].incomeClass, row, 'income-review-');
+    if (record.kind === 'salary' && record.incomeClass === 'career') {
+      financeField([group, index, 'replacesIncomeId'], NWFinanceState.schemas.flows.replacesIncomeId, row, 'income-review-');
+      if (!record.start) {
+        const missing = document.createElement('p'); missing.textContent = L('A replacement also needs a start date in its income record.', '급여 대체를 적용하려면 해당 소득 항목에 시작일도 입력하세요.');
+        row.appendChild(missing);
+      }
+    }
+    body.appendChild(row);
+  });
 }
 function openFinanceSettings(accountId = null) {
   if (document.getElementById('financeModal')) return;
@@ -485,9 +574,38 @@ function setupFinanceControls() {
   modelInfo.textContent = L('Base: fixed account returns. Monte Carlo: all market accounts, shared shocks within a group. Cash yield is separate; FX remains fixed. Unknown assumptions make results provisional.',
     'Base는 고정 계좌 수익률, Monte Carlo는 모든 시장 투자계좌에 그룹별 공통 충격을 적용합니다. 예금 이율과 환율 가정은 별도이며 미확인 가정이 있으면 결과는 잠정입니다.');
   controls.appendChild(modelInfo);
+  const income = document.createElement('section'); income.id = 'incomePlanControls'; income.className = 'income-plan-controls';
+  income.setAttribute('aria-label', L('Income assumptions (separate from investment returns)', '소득 가정 (투자수익률과 별도)'));
+  const status = document.createElement('p'); status.id = 'incomePlanStatus'; status.setAttribute('aria-live', 'polite');
+  const views = document.createElement('div'); views.className = 'income-plan-views'; views.setAttribute('role', 'group');
+  views.setAttribute('aria-label', L('Income plan', '소득 계획'));
+  for (const key of ['baseline', 'career', 'goal']) {
+    const choice = document.createElement('button'); choice.type = 'button'; choice.dataset.incomeView = key;
+    choice.textContent = financeIncomeViewLabel(key);
+    choice.addEventListener('click', () => {
+      if (financeEnsure().incomePlan.enabled) financeSet(['incomePlan', 'view'], key);
+    });
+    views.appendChild(choice);
+  }
+  const organize = document.createElement('button'); organize.type = 'button'; organize.id = 'organizeIncome';
+  organize.textContent = L('Organize income', '소득 가정 정리');
+  organize.addEventListener('click', () => {
+    openFinanceSettings(); financeShowTab('cashflow');
+    const section = document.getElementById('finance-income-review');
+    section.open = true; section.scrollIntoView({ block: 'nearest' });
+    document.getElementById('enableIncomePlans').focus({ preventScroll: true });
+  });
+  const review = document.createElement('small'); review.id = 'incomePlanReviewCount';
+  const help = document.createElement('p'); help.className = 'income-plan-help';
+  help.textContent = L('Baseline: pay + ordinary raises. Career: optional career path. Goal: adds channel targets, not guaranteed earnings. Investment-return scenarios are separate.',
+    '기준: 급여·일반 인상. 커리어: 선택한 커리어 경로. 목표: 확정 수입이 아닌 채널 목표 추가. 투자수익률 시나리오와 별개입니다.');
+  income.append(status, views, organize, review, help);
+  document.getElementById('scenarioBar').before(income);
+  financeRefreshIncomeReview();
 }
 function enhanceFinanceCards() {
   financeEnsure();
+  financeRefreshIncomeReview();
   for (const a of accounts) {
     const card = document.getElementById('ac-' + a.id);
     if (!card || card.querySelector('.finance-account-button')) continue;

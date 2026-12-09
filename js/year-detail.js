@@ -183,6 +183,12 @@ function openYearDetail(year) {
           '만기 원금을 새로운 소득으로 다시 더하지 않습니다. 가입·기여금·비과세 자격은 가정이며 승인·혜택 보장이 아닙니다.'));
       }
       const source = group.source;
+      if (source?.incomeClass === 'channel_goal') text(card,
+        L('Own-channel goal, not salary or guaranteed earnings. Included only in the Goal income plan when income plans are enabled.',
+          '급여·확정 수입이 아닌 개인 채널 목표입니다. 소득 계획 사용 시 목표 계획에만 포함합니다.'), 'year-detail-warning');
+      if (source?.replacesIncomeId && state.finance.incomePlan.enabled) text(card,
+        L('Replaces the linked salary during its active dates; the previous salary is not added again.',
+          '적용 기간에는 연결한 기존 급여를 대체하며 이전 급여를 다시 더하지 않습니다.'));
       if (group.kind === 'dividend-cash') {
         amountLine(card, L('Gross dividend included in total return', '총수익률에 포함된 세전 배당'), group.gross);
         amountLine(card, L('Modeled dividend tax (already deducted)', '추정 배당세 (이미 차감됨)'), -group.tax);
