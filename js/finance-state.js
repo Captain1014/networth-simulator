@@ -7,6 +7,8 @@
   const D = label => ({ label, type: 'date', value: '' });
   const B = (label, value = false) => ({ label, type: 'boolean', value });
   const E = (label, choices, value) => ({ label, type: 'select', choices, value: value ?? choices[0] });
+  const incomeClass = E('Income assumption / 소득 가정',
+    ['needs_review', 'confirmed_pay', 'baseline', 'career', 'channel_goal'], 'needs_review');
   const common = {
     name: S('Name / 이름'), enabled: B('Enabled / 사용', true),
     status: E('Confidence / 확정 상태', ['confirmed', 'estimated', 'unknown'], 'estimated'),
@@ -98,10 +100,13 @@
     },
     scenarios: {
       ...common, start: D('Start date / 시작일'), end: D('End date (exclusive) / 종료일'),
+      incomeClass,
       description: S('Assumptions / 가정'),
     },
     flows: {
       ...common, kind: E('Flow type / 흐름 종류', ['salary', 'business', 'expense', 'other', 'gross_tc']),
+      incomeClass,
+      replacesIncomeId: S('Salary this replaces (not extra pay) / 대체할 급여 (추가 소득 아님)'),
       currency: E('Currency / 통화', ['USD', 'KRW']), amount: N('Amount (blank = unknown) / 금액'),
       frequency: E('Frequency / 단위', ['monthly', 'annual_rate', 'once']),
       start: D('Start date / 시작일'), end: D('End date (exclusive) / 종료일'),
@@ -137,6 +142,7 @@
     },
     rsu: {
       ...common, currency: E('Currency / 통화', ['USD', 'KRW']),
+      incomeClass,
       tcParentId: S('Included in gross TC flow ID / 포함된 TC ID'),
       grantTotal: N('Fixed-value grant cap / 고정 금액 grant 한도', 0),
       totalShares: N('Award share count (if known) / 총 부여 주식 수'),
@@ -146,6 +152,7 @@
     },
     espp: {
       ...common, currency: E('Payroll currency / 급여 통화', ['USD', 'KRW']),
+      incomeClass,
       stockCurrency: E('Share quote currency / 주가 통화', ['USD', 'KRW']),
       start: D('Payroll deduction start / 공제 시작일'), end: D('Deduction end / 공제 종료일'),
       contribPct: P('Deduction % / 급여 공제율', 0, 0, 100),
@@ -216,7 +223,8 @@
   };
   function defaults() {
     return {
-      version: 6, useDetailedFlows: false, migrationReviewed: false, legacyEventsArchived: false,
+      version: 7, useDetailedFlows: false, migrationReviewed: false, legacyEventsArchived: false,
+      incomePlan: { enabled: false, view: 'baseline' },
       cashReserves: { USD: record({}, reserveSchema), KRW: record({}, reserveSchema) },
       allocations: [], contributions: [], savingsPlans: [], vehicles: [], planningItems: [], comparisons: [],
       usPolicy: record({}, usPolicySchema),
@@ -287,9 +295,13 @@
   function normalize(raw, state) {
     const d = defaults();
     if (raw == null) raw = {};
-    if (!object(raw) || (raw.version != null && ![1, 2, 3, 4, 5, 6].includes(raw.version))) throw new Error('finance-schema');
+    if (!object(raw) || (raw.version != null && ![1, 2, 3, 4, 5, 6, 7].includes(raw.version))) throw new Error('finance-schema');
     const out = { ...d };
+    out.incomePlan = record(raw.incomePlan ?? {}, {
+      enabled: B(''), view: E('', ['baseline', 'career', 'goal'], 'baseline'),
+    });
     out.useDetailedFlows = field(raw.useDetailedFlows, B('', false));
+    if (out.incomePlan.enabled && !out.useDetailedFlows) throw new Error('income-plan-needs-detailed-flows');
     out.migrationReviewed = field(raw.migrationReviewed, B('', false));
     out.legacyEventsArchived = field(raw.legacyEventsArchived, B('', false));
     for (const c of ['USD', 'KRW']) {
@@ -416,7 +428,15 @@
     }
     for (const flow of out.flows) {
       if (flow.includedInFlowId && (flow.kind !== 'expense' || out.flows.find(x => x.id === flow.includedInFlowId)?.kind !== 'expense')) throw new Error('expense-parent');
-      for (const key of ['includedInFlowId', 'tcParentId']) {
+      if (flow.incomeClass === 'channel_goal' && ['salary', 'gross_tc'].includes(flow.kind)) throw new Error('channel-goal-not-salary');
+      if (flow.replacesIncomeId) {
+        const parent = out.flows.find(x => x.id === flow.replacesIncomeId);
+        if (!parent || parent.id === flow.id || parent.kind !== 'salary' || flow.kind !== 'salary' ||
+            parent.category === 'partner' || flow.category === 'partner' ||
+            parent.frequency === 'once' || flow.frequency === 'once') throw new Error('income-replacement-reference');
+        if (!flow.start) throw new Error('income-replacement-start');
+      }
+      for (const key of ['includedInFlowId', 'tcParentId', 'replacesIncomeId']) {
         const seen = new Set([flow.id]);
         let parent = flow[key];
         while (parent) {
@@ -538,6 +558,23 @@
     if (reserve.earmarkAmount == null) missing.push('earmarkAmount');
     return missing;
   }
+  function incomePlanIncludes(finance, classification) {
+    if (!finance.incomePlan.enabled) return true;
+    const level = { confirmed_pay: 0, baseline: 0, career: 1, channel_goal: 2 };
+    return level[classification] != null && level[classification] <=
+      { baseline: 0, career: 1, goal: 2 }[finance.incomePlan.view];
+  }
+  function incomePlanIssues(state) {
+    const f = state.finance, issues = [];
+    for (const group of ['flows', 'rsu', 'espp']) for (const item of f[group]) {
+      if (group === 'flows' && (item.kind === 'expense' || item.category === 'partner')) continue;
+      if (item.incomeClass === 'needs_review') issues.push({ group, id: item.id, reason: 'needs_review' });
+      if (group === 'flows' && item.kind === 'salary' && item.incomeClass === 'career' && !item.replacesIncomeId) {
+        issues.push({ group, id: item.id, reason: 'replacement_required' });
+      }
+    }
+    return issues;
+  }
   function comparisonIssues(state, comparison) {
     const source = state.finance.flows.find(x => x.id === comparison.sourceFlowId && x.kind === 'business'), missing = [];
     if (!source) missing.push('sourceFlowId');
@@ -606,7 +643,9 @@
           if (entries.some(x => !x.offeringPrice || !x.marketPrice)) missing.push('prices');
         } else if (entries.some(x => x.amount == null && (x.shares == null || x.price == null))) missing.push('vest-value');
         const scenario = target.scenarioId ? f.scenarios.find(x => x.id === target.scenarioId) : null;
-        included = active && entries.some(x => (!model || x.date >= model.start && x.date < model.end) &&
+        const selected = model ? (group === 'rsu' ? model.grants : model.espp).some(x => x.id === target.id) :
+          incomePlanIncludes(f, target.incomeClass);
+        included = active && selected && entries.some(x => (!model || x.date >= model.start && x.date < model.end) &&
           (!scenario?.start || x.date >= scenario.start) && (!scenario?.end || x.date < scenario.end));
       } else if (group === 'homes') {
         if (!target.date) missing.push('date');
@@ -646,5 +685,5 @@
       ready: missing.length === 0, missing: [...new Set(missing)], notes: item.notes };
   }
   window.NWFinanceState = { defaults, normalize, schemas, accountSchema, reserveSchema, usPolicySchema, newRecord, convertLegacy,
-    accountDefaults, linkedRecord, allocationIssues, comparisonIssues, planningStatus };
+    accountDefaults, linkedRecord, allocationIssues, comparisonIssues, planningStatus, incomePlanIncludes, incomePlanIssues };
 })();

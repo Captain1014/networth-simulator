@@ -309,12 +309,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     s.finance.dbBenefits.pop();
     equal(NWCore.validate(s).finance.dbBenefits[0].expectedAmount, 500, 'DB survives validated profile round trip');
     const versionOne = base(); versionOne.finance.version = 1; delete versionOne.finance.dbBenefits;
-    equal(NWCore.validate(versionOne).finance.version, 6, 'Finance schema one migrates to current schema');
+    equal(NWCore.validate(versionOne).finance.version, 7, 'Finance schema one migrates to current schema');
     equal(NWCore.validate(versionOne).finance.dbBenefits, [], 'Prior finance profiles do not acquire invented DB entitlement');
     assert(!NWFinanceState.newRecord('dbBenefits').enabled, 'New DB record is disabled until explicitly included');
     const older = structuredClone(s); older.schemaVersion = 2; delete older.finance; delete older.money.rentalDepositAsset;
     const upgraded = NWCore.validate(older);
-    equal(upgraded.schemaVersion, 6, 'Version-two backup upgrades without a currency prompt');
+    equal(upgraded.schemaVersion, 7, 'Version-two backup upgrades without a currency prompt');
     equal(upgraded.profileId, older.profileId, 'Version migration preserves profile identity');
     equal(upgraded.money.investAsset, older.money.investAsset, 'Version migration preserves native amounts');
     near(NWCore.number(upgraded.money.rentalDepositAsset.KRW), 0, 'Absent new deposit field does not reset the rest of an old profile');
@@ -327,6 +327,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     runContributionModelTests({ assert, near, equal, throws, base, account, flow, sim });
     runPolicyModelTests({ assert, near, equal, throws, base, account, flow, sim });
     runReturnDiagnosticTests({ assert, near, equal, base, account, sim });
+    runIncomePlanModelTests({ assert, near, equal, throws, base, account, flow, sim });
     assert(!financeErrors.length, 'No finance runtime errors');
   } catch (error) { failed.push(error.stack || String(error)); }
   document.getElementById('results').textContent = JSON.stringify({ passed, failed }, null, 2);

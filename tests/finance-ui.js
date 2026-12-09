@@ -161,6 +161,95 @@ async function runFinanceUiTests({ assert, equal, near }) {
   await runAllocationUiTests({ assert, equal, near });
   await runContributionUiTests({ assert, equal, near });
   await runPolicyUiTests({ assert, equal, near });
+  await runIncomePlanUiTests({ assert, equal, near });
+}
+async function runIncomePlanUiTests({ assert, equal, near }) {
+  const s = NWCore.emptyState();
+  s.projectionStartDate = '2030-01-01';
+  s.fx = { base: 'USD', quote: 'KRW', rate: 2000, date: NWCore.today(), fetchedAt: new Date().toISOString(), source: 'manual' };
+  Object.assign(s.inputs, { currentAge: '40', retireAge: '70', inflation: '0', wageGrowthRate: '0', returnVolatility: '0' });
+  s.finance.useDetailedFlows = true;
+  for (const c of ['USD', 'KRW']) s.finance.cash[c] = { ratePct: 0, interestTaxPct: 0, confirmed: true };
+  const record = (name, kind, amount, extra = {}) => ({ ...NWFinanceState.newRecord('flows'),
+    name, kind, amount, currency: 'USD', status: 'confirmed', taxTreatment: 'net',
+    taxPct: 0, businessCost: 0, growthPct: 0, start: '2030-01-01', ...extra });
+  const salary = record('Synthetic current pay', 'salary', 1000);
+  const promotion = record('Synthetic promotion', 'salary', 2000, { start: '2030-07-01' });
+  const channel = record('Synthetic channel target', 'business', 300, { taxTreatment: 'gross', businessCost: 50, taxPct: 20 });
+  s.finance.flows = [salary, promotion, channel];
+  s.finance.model.runs = 2;
+  applyWorkspaceState(s); setChartMode('single'); renderAll();
+  const existing = simulate()[0].income;
+  near(existing, 26400, 'Unorganized profile retains its existing income forecast');
+  assert([...document.querySelectorAll('[data-income-view]')].every(x => x.disabled), 'Income plan buttons cannot silently relabel an unreviewed projection');
+  equal(document.getElementById('incomePlanStatus').textContent,
+    L('Existing projection · income not yet organized', '기존 예측 · 소득 가정 분류 전'), 'Existing projection is not mislabeled Baseline');
+  document.getElementById('organizeIncome').click();
+  assert(document.getElementById('finance-income-review').open, 'Organize income opens the review panel');
+  equal(UI.financeTab, 'cashflow', 'Income review opens in the simple income tab');
+  const change = (id, value) => {
+    const el = document.getElementById(id);
+    if (!el) throw new Error('Missing income-plan input: ' + id);
+    if (el.type === 'checkbox') el.checked = value; else el.value = String(value);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  change('income-review-flows-0-incomeClass', 'confirmed_pay');
+  change('income-review-flows-1-incomeClass', 'career');
+  assert(document.getElementById('income-review-flows-1-replacesIncomeId'), 'Career review offers a named salary replacement selector');
+  change('income-review-flows-1-replacesIncomeId', salary.id);
+  change('income-review-flows-2-incomeClass', 'channel_goal');
+  near(simulate()[0].income, existing, 'Classifying income alone does not change an opted-out projection');
+  equal(NWFinanceState.incomePlanIssues(captureState()).length, 0, 'All classified, linked records clear the review count');
+  window.confirm = () => false;
+  change('enableIncomePlans', true);
+  assert(!W.state.finance.incomePlan.enabled, 'Canceling income-plan enablement leaves existing projection intact');
+  window.confirm = () => true;
+  change('enableIncomePlans', true);
+  equal(W.state.finance.incomePlan, { enabled: true, view: 'baseline' }, 'Enabling reviewed income starts on Baseline');
+  near(simulate()[0].income, 12000, 'Baseline UI excludes career pay and channel targets');
+  closeFinanceSettings();
+  const select = view => document.querySelector(`[data-income-view="${view}"]`).click();
+  select('career');
+  near(simulate()[0].income, 18000, 'Career UI counts replacement salary instead of two salaries');
+  equal(currentSc, 'base', 'Income view selection does not change investment-return scenario');
+  select('goal');
+  near(simulate()[0].income, 20400, 'Goal UI adds after-cost and after-tax channel revenue separately');
+  equal(document.querySelector('[data-income-view="goal"]').getAttribute('aria-pressed'), 'true', 'Selected income plan has an accessible pressed state');
+  openYearDetail(2030);
+  assert(document.getElementById('yearIncome').textContent.includes(
+    L('Own-channel goal, not salary', '급여·확정 수입이 아닌 개인 채널 목표')), 'Annual details identify channel goals separately from salary');
+  closeYearDetail();
+  setChartMode('montecarlo'); await runMonteCarloUI();
+  near(mcResult.p50[0], simulate()[0].netWorth, 'Browser worker respects the selected Goal plan');
+  select('baseline');
+  assert(mcResult === null && !document.getElementById('mcStale').hidden, 'Switching income plans invalidates stale Monte Carlo results');
+  flushStateSave();
+  const saved = JSON.parse(W.store.storage.getItem(NWCore.KEY));
+  equal(saved.finance.incomePlan, { enabled: true, view: 'baseline' }, 'Selected income plan persists in browser storage');
+  equal(saved.profileId, s.profileId, 'Income view changes preserve personal profile identity');
+  equal(saved.inputs, s.inputs, 'Income view changes preserve personal assumptions');
+  equal(saved.money, s.money, 'Income view changes preserve all original currency amounts');
+  const profile = getStateForExport();
+  const cipher = await encryptData('synthetic-income-plan-test', await gzipCompressUtf8(JSON.stringify(profile)));
+  const restored = NWCore.validate(await backupCipherToState('synthetic-income-plan-test', cipher));
+  equal(restored.finance.incomePlan, profile.finance.incomePlan, 'Income plan survives encrypted backup round trip');
+  equal(restored.finance.flows, profile.finance.flows, 'Classifications and promotion links survive encrypted backup round trip');
+  applyWorkspaceState(restored); renderAll();
+  equal(document.querySelector('[data-income-view="baseline"]').getAttribute('aria-pressed'), 'true', 'Restored plan refreshes the selected forecast button');
+  document.getElementById('organizeIncome').click();
+  assert(![...document.getElementById('income-review-flows-1-replacesIncomeId').options].some(x => x.value === promotion.id), 'Salary selector excludes self-replacement');
+  assert(!financeSet(['flows', 1, 'replacesIncomeId'], promotion.id), 'Invalid self-replacement is rejected transactionally');
+  equal(W.state.finance.flows[1].replacesIncomeId, salary.id, 'Invalid self-reference does not corrupt saved promotion link');
+  change('enableIncomePlans', false);
+  near(simulate()[0].income, existing, 'Opting out restores the original forecast without deleting classifications');
+  change('enableIncomePlans', true);
+  closeFinanceSettings();
+  select('career');
+  openFinanceSettings();
+  removeFinanceRecord('flows', 0);
+  assert(!W.state.finance.flows.find(x => x.id === promotion.id).enabled, 'Removing replaced salary disables dependent promotion instead of turning it into extra salary');
+  assert(!document.getElementById('financeFormError').textContent, 'Income-review operations finish with a valid profile');
+  closeFinanceSettings(); setChartMode('single');
 }
 async function runPolicyUiTests({ assert, equal, near }) {
   const s = NWCore.emptyState();
