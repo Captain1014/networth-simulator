@@ -600,7 +600,7 @@ function setupFinanceControls() {
   help.textContent = L('Baseline: pay + ordinary raises. Career: optional career path. Goal: adds channel targets, not guaranteed earnings. Investment-return scenarios are separate.',
     '기준: 급여·일반 인상. 커리어: 선택한 커리어 경로. 목표: 확정 수입이 아닌 채널 목표 추가. 투자수익률 시나리오와 별개입니다.');
   income.append(status, views, organize, review, help);
-  document.getElementById('scenarioBar').before(income);
+  document.querySelector('#panel-chart .chart-mode-bar').before(income);
   financeRefreshIncomeReview();
 }
 function enhanceFinanceCards() {

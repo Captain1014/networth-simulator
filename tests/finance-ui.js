@@ -179,6 +179,8 @@ async function runIncomePlanUiTests({ assert, equal, near }) {
   s.finance.flows = [salary, promotion, channel];
   s.finance.model.runs = 2;
   applyWorkspaceState(s); setChartMode('single'); renderAll();
+  assert(!!(document.getElementById('incomePlanControls').compareDocumentPosition(
+    document.getElementById('mainChart')) & Node.DOCUMENT_POSITION_FOLLOWING), 'Income plan selector appears above the forecast chart');
   const existing = simulate()[0].income;
   near(existing, 26400, 'Unorganized profile retains its existing income forecast');
   assert([...document.querySelectorAll('[data-income-view]')].every(x => x.disabled), 'Income plan buttons cannot silently relabel an unreviewed projection');
